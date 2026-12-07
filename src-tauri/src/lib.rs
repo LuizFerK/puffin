@@ -69,6 +69,8 @@ struct ConnectionParams {
     database: String,
     username: String,
     password: Option<String>,
+    #[serde(default)]
+    ssl: bool,
 }
 
 #[derive(Serialize)]
@@ -465,6 +467,26 @@ async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client,
         config.password(password);
     }
 
+    if connection.ssl {
+        let connector = native_tls::TlsConnector::builder()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .map_err(|e| PgError::new(format!("TLS initialization failed: {}", e)))?;
+        let tls = postgres_native_tls::MakeTlsConnector::new(connector);
+        let (client, conn) = config
+            .connect(tls)
+            .await
+            .map_err(|e| format_pg_error(&e))?;
+
+        tokio::spawn(async move {
+            if let Err(e) = conn.await {
+                eprintln!("Connection error: {}", e);
+            }
+        });
+
+        return Ok(client);
+    }
+
     let (client, conn) = config
         .connect(NoTls)
         .await
@@ -692,12 +714,16 @@ fn pg_command(bin: &str, connection: &ConnectionParams) -> Command {
         .env("PGCONNECT_TIMEOUT", "10")
         .env("PGAPPNAME", "puffin")
         .env_remove("PGPASSWORD")
+        .env_remove("PGSSLMODE")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(password) = connection.password.as_deref().filter(|p| !p.is_empty()) {
         cmd.env("PGPASSWORD", password);
+    }
+    if connection.ssl {
+        cmd.env("PGSSLMODE", "require");
     }
     cmd
 }

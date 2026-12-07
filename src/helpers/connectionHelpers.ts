@@ -16,5 +16,6 @@ export function toConnectionParams(conn: Connection) {
     database: conn.database,
     username: conn.username,
     password: conn.password || "",
+    ssl: Boolean(conn.ssl),
   }
 }
