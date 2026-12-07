@@ -665,6 +665,22 @@ async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, PgErro
     })
 }
 
+// Databases on the connection's server that it can switch to
+#[tauri::command]
+async fn list_databases(connection: ConnectionParams) -> Result<Vec<String>, PgError> {
+    let client = connect(connection).await?;
+    let rows = client
+        .query(
+            "SELECT datname FROM pg_database
+             WHERE NOT datistemplate AND datallowconn AND has_database_privilege(datname, 'CONNECT')
+             ORDER BY datname",
+            &[],
+        )
+        .await
+        .map_err(|e| format_pg_error(&e))?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
 // --- Backups ---
 
 // Lines kept from a failed pg_dump/pg_restore to explain the failure
@@ -987,6 +1003,7 @@ pub fn run() {
             create_backup,
             restore_backup,
             delete_backup,
+            list_databases,
             console_workspace::load_console_workspace,
             console_workspace::save_console_workspace
         ])

@@ -101,6 +101,71 @@ describe("console tabs", () => {
     expect(store.activeTab.value?.connectionId.value).toBeNull()
   })
 
+  it("runs queries and cell edits against the tab's database and resets it with the connection", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    store.setTabDatabase(tab, "analytics")
+    expect(tab.database.value).toBe("analytics")
+    invoke.mockResolvedValueOnce(result("x"))
+    await store.executeQuery(tab, "SELECT 1")
+    expect(invoke).toHaveBeenCalledWith("execute_query", {
+      connection: expect.objectContaining({ host: "dev", database: "analytics" }), sql: "SELECT 1",
+    })
+    expect(addHistoryQuery).toHaveBeenCalledWith(expect.objectContaining({ connectionName: "Dev", database: "analytics" }))
+    // Edits read their target from the same params as the query
+    expect(tab.params.value?.database).toBe("analytics")
+    expect(tab.results.value).not.toBeNull()
+    store.setTabDatabase(tab, "app")
+    expect(tab.database.value).toBeNull()
+    expect(tab.results.value).toBeNull()
+    store.setTabDatabase(tab, "analytics")
+    store.setTabConnection(tab, "b")
+    expect(tab.database.value).toBeNull()
+    expect(tab.params.value?.database).toBe("app")
+    await store.flushWorkspace()
+    expect(disk).toMatchObject({ open: [{ connectionId: "b", database: null }] })
+  })
+
+  it("reopens History and Collection entries in their recorded database", async () => {
+    const store = await importStore()
+    await store.openQueryInConsole("SELECT 1", "Dev", "analytics")
+    expect(store.activeTab.value?.params.value?.database).toBe("analytics")
+    await store.openQueryInConsole("SELECT 2", "Dev", "app")
+    expect(store.activeTab.value?.database.value).toBeNull()
+    await store.openQueryInConsole("SELECT 3", "Unknown", "analytics")
+    expect(store.activeTab.value?.database.value).toBeNull()
+  })
+
+  it("resolves vim :connect targets from the most specific reading", async () => {
+    connections.value = [{ ...source, group: "Team" }, target, { ...target, id: "c", name: "Prod Replica" }]
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command, params) => {
+      if (command === "list_databases") return ["app", "analytics"]
+      if (command === "fetch_schema") return { tables: [], search_path: [] }
+      return fallback(command, params)
+    })
+    store.loadCatalog(tab)
+    await vi.runAllTimersAsync()
+    const resolve = (text: string) => store.resolveConnectTarget(tab, text)
+
+    expect(resolve("prod")).toEqual({ connectionId: "b", database: "app" })
+    expect(resolve("Team Dev")).toEqual({ connectionId: "a", database: "app" })
+    // A database on the tab's server wins over a partial connection match
+    expect(resolve("analytics")).toEqual({ connectionId: "a", database: "analytics" })
+    // Database lists of other servers load lazily, so their databases are taken on trust
+    expect(resolve("prod/reports")).toEqual({ connectionId: "b", database: "reports" })
+    expect(resolve("team/analytics")).toEqual({ connectionId: "a", database: "analytics" })
+    expect(resolve("team dev/missing")).toEqual({ error: 'No database "missing" on Team Dev' })
+    expect(resolve("replica")).toEqual({ connectionId: "c", database: "app" })
+    expect(resolve("pro")).toEqual({ error: '"pro" matches 2 connections: Prod, Prod Replica' })
+    expect(resolve("nothing")).toEqual({ error: 'No connection or database matches "nothing"' })
+    expect(resolve(" ")).toEqual({ error: expect.stringContaining("Usage") })
+  })
+
   it("numbers tabs once so names never shift when other tabs close", async () => {
     const store = await importStore()
     await store.loadWorkspace()

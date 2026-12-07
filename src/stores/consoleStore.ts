@@ -2,7 +2,7 @@ import { computed, effectScope, ref, shallowReactive, shallowRef, watch } from "
 import { invoke } from "@tauri-apps/api/core"
 import { useConnectionStore } from "./connectionStore"
 import { useQueryStore } from "./queryStore"
-import { connectionLabel, toConnectionParams } from "../helpers/connectionHelpers"
+import { connectionLabel, toConnectionParams, type ConnectionParams } from "../helpers/connectionHelpers"
 import { useResultEdits } from "../composables/useResultEdits"
 import { changesSchema } from "../sql/completion"
 import type { Connection, DatabaseSchema, PgError, QueryResult } from "../types"
@@ -13,6 +13,8 @@ interface Draft {
   number: number
   queryText: string
   connectionId: string | null
+  // Another database on the connection's server; null means the connection's own
+  database: string | null
 }
 
 interface Workspace {
@@ -32,13 +34,17 @@ function parseWorkspace(value: unknown): Workspace {
     if (!draft || typeof draft.id !== "string" || !draft.id || ids.has(draft.id) ||
         typeof draft.queryText !== "string" ||
         (draft.number !== undefined && !(Number.isInteger(draft.number) && draft.number > 0)) ||
-        (draft.connectionId !== null && typeof draft.connectionId !== "string")) throw invalid()
+        (draft.connectionId !== null && typeof draft.connectionId !== "string") ||
+        (draft.database != null && typeof draft.database !== "string")) throw invalid()
     ids.add(draft.id)
   }
   if (!open.some((draft) => draft.id === activeTabId)) throw invalid()
   // Drafts saved before tabs were numbered get the next free numbers
   let next = Math.max(0, ...[...open, ...closed].map((draft) => draft.number ?? 0))
-  for (const draft of [...open, ...closed]) draft.number ??= ++next
+  for (const draft of [...open, ...closed]) {
+    draft.number ??= ++next
+    draft.database ??= null
+  }
   return { version, activeTabId: activeTabId!, open, closed }
 }
 
@@ -49,42 +55,59 @@ const { addHistoryQuery } = useQueryStore()
 
 const connectionExists = (id: string) => connections.value.some((conn) => conn.id === id)
 
-// Connections are never edited in place and their ids are never reused, so the id is enough to key schemas
-const schemas = shallowReactive(new Map<string, DatabaseSchema>())
-const schemaRequests = new Map<string, symbol>()
+// Caches a catalog command's result per key, dropping entries once their connection is removed.
+// Connections are never edited in place and their ids are never reused, so ids are enough to key them.
+function catalogCache<T>(command: string) {
+  const entries = shallowReactive(new Map<string, { connectionId: string; value: T }>())
+  const requests = new Map<string, symbol>()
 
-async function fetchSchema(connection: Connection, refresh = false) {
-  const id = connection.id
-  if (!refresh && (schemas.has(id) || schemaRequests.has(id))) return
-  // A refresh supersedes any request already in flight
-  const request = Symbol(id)
-  schemaRequests.set(id, request)
-  try {
-    const schema = await invoke<DatabaseSchema>("fetch_schema", { connection: toConnectionParams(connection) })
-    if (schemaRequests.get(id) === request && connectionExists(id)) schemas.set(id, schema)
-  } catch (e) {
-    console.warn("Failed to fetch console schema", e)
-  } finally {
-    if (schemaRequests.get(id) === request) schemaRequests.delete(id)
+  async function fetch(connectionId: string, key: string, params: ConnectionParams, refresh = false) {
+    if (!refresh && (entries.has(key) || requests.has(key))) return
+    // A refresh supersedes any request already in flight
+    const request = Symbol(key)
+    requests.set(key, request)
+    try {
+      const value = await invoke<T>(command, { connection: params })
+      if (requests.get(key) === request && connectionExists(connectionId)) entries.set(key, { connectionId, value })
+    } catch (e) {
+      console.warn(`Console catalog request ${command} failed`, e)
+    } finally {
+      if (requests.get(key) === request) requests.delete(key)
+    }
   }
+
+  watch(connections, (list) => {
+    for (const [key, entry] of entries) {
+      if (!list.some((conn) => conn.id === entry.connectionId)) entries.delete(key)
+    }
+  })
+
+  return { get: (key: string) => entries.get(key)?.value, fetch }
 }
 
-watch(connections, (list) => {
-  for (const id of schemas.keys()) if (!list.some((conn) => conn.id === id)) schemas.delete(id)
-})
+const schemas = catalogCache<DatabaseSchema>("fetch_schema")
+// Listed through the connection's own database, so one list serves every database on the server
+const databaseLists = catalogCache<string[]>("list_databases")
+const schemaKey = (connectionId: string, database: string) => `${connectionId}\u0000${database}`
 
 function createTab(draft: Draft) {
   const scope = effectScope(true)
   return scope.run(() => {
     const queryText = ref(draft.queryText)
     const connectionId = ref(draft.connectionId)
+    const database = ref(draft.database)
     const connection = computed(() => connections.value.find((conn) => conn.id === connectionId.value) ?? null)
-    const schema = computed(() => (connection.value && schemas.get(connection.value.id)) ?? null)
+    // What every query, edit and catalog request of this tab runs against
+    const params = computed<ConnectionParams | null>(() => connection.value && {
+      ...toConnectionParams(connection.value), database: database.value ?? connection.value.database,
+    })
+    const schema = computed(() => (params.value && schemas.get(schemaKey(connectionId.value!, params.value.database))) ?? null)
+    const databases = computed(() => (connection.value && databaseLists.get(connection.value.id)) ?? [])
     const results = shallowRef<QueryResult | null>(null)
     const queryError = ref<PgError | null>(null)
     const isExecuting = ref(false)
-    // Results always belong to the current connection: changing or removing it clears them below
-    const edits = useResultEdits(results, connection)
+    // Results always belong to the current connection and database: changing either clears them below
+    const edits = useResultEdits(results, params)
     const isBusy = computed(() => isExecuting.value || edits.isApplying.value)
 
     function clearResult() {
@@ -92,14 +115,15 @@ function createTab(draft: Draft) {
       results.value = null
       queryError.value = null
     }
-    watch(connection, clearResult, { flush: "sync" })
+    watch(params, clearResult, { flush: "sync" })
 
     return {
-      id: draft.id, number: draft.number, queryText, connectionId, connection, schema, results,
-      queryError, isExecuting, edits, isBusy, clearResult,
+      id: draft.id, number: draft.number, queryText, connectionId, database, connection, params, schema, databases,
+      results, queryError, isExecuting, edits, isBusy, clearResult,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
-        id: draft.id, number: draft.number, queryText: queryText.value, connectionId: connectionId.value,
+        id: draft.id, number: draft.number, queryText: queryText.value,
+        connectionId: connectionId.value, database: database.value,
       }),
     }
   })!
@@ -155,9 +179,9 @@ function scheduleSave() {
   saveTimer = setTimeout(() => { void flushWorkspace() }, 500)
 }
 
-function newDraft(queryText = "", connectionId: string | null = null): Draft {
+function newDraft(queryText = "", connectionId: string | null = null, database: string | null = null): Draft {
   const used = [...tabs.value, ...closedTabs.value].map((draft) => draft.number)
-  return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId }
+  return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId, database }
 }
 
 function loadWorkspace() {
@@ -189,8 +213,8 @@ function selectTab(id: string) {
   scheduleSave()
 }
 
-function openTab(queryText = "", connectionId = activeConnection.value?.id ?? null) {
-  const tab = createTab(newDraft(queryText, connectionId))
+function openTab(queryText = "", connectionId = activeConnection.value?.id ?? null, database: string | null = null) {
+  const tab = createTab(newDraft(queryText, connectionId, database))
   tabs.value = [...tabs.value, tab]
   activeTabId.value = tab.id
   scheduleSave()
@@ -206,10 +230,12 @@ function findConnectionId(name: string) {
   return null
 }
 
-async function openQueryInConsole(queryText: string, connectionName: string) {
+async function openQueryInConsole(queryText: string, connectionName: string, database?: string) {
   await loadWorkspace()
   if (loadError.value) return false
-  openTab(queryText, findConnectionId(connectionName))
+  const connectionId = findConnectionId(connectionName)
+  const conn = connections.value.find((entry) => entry.id === connectionId)
+  openTab(queryText, connectionId, conn && database && database !== conn.database ? database : null)
   await flushWorkspace()
   return true // On a failed save the draft remains open in memory and the Console shows the error.
 }
@@ -258,7 +284,74 @@ function setTabConnection(tab: Tab, id: string | null, discardPending = false) {
       (id !== null && !connectionExists(id))) return
   tab.clearResult()
   tab.connectionId.value = id
+  // Other databases belong to the previous server
+  tab.database.value = null
   scheduleSave()
+}
+
+function setTabDatabase(tab: Tab, database: string, discardPending = false) {
+  const conn = tab.connection.value
+  // The connection's own database is stored as null, like in a new tab
+  const value = conn && database !== conn.database ? database : null
+  if (!tabs.value.includes(tab) || !conn || tab.database.value === value || tab.isBusy.value ||
+      (hasCellEdits(tab) && !discardPending)) return
+  tab.database.value = value
+  scheduleSave()
+}
+
+export type ConnectTarget = { connectionId: string; database: string } | { error: string }
+
+const CONNECT_USAGE = "Usage: :connect <connection>[/<database>] or :connect <database>"
+
+function matchConnections(matches: (label: string, conn: Connection) => boolean) {
+  return connections.value.filter((conn) => matches(connectionLabel(conn).toLowerCase(), conn))
+}
+
+function targetOn(conn: Connection, database = conn.database): ConnectTarget {
+  // Unknown until the list loads, in which case the query itself reports a missing database
+  const known = databaseLists.get(conn.id)
+  if (known && !known.includes(database)) return { error: `No database "${database}" on ${connectionLabel(conn)}` }
+  return { connectionId: conn.id, database }
+}
+
+// Resolves the vim `:connect` argument, from the most to the least specific reading:
+// an exact connection label or name, a database on the tab's server, "<connection>/<database>",
+// then a unique part of a connection's label.
+function resolveConnectTarget(tab: Tab, target: string): ConnectTarget {
+  const text = target.trim()
+  if (!text) return { error: CONNECT_USAGE }
+  const query = text.toLowerCase()
+
+  const exact = matchConnections((label, conn) => label === query || conn.name.toLowerCase() === query)
+  if (exact.length === 1) return targetOn(exact[0])
+
+  const current = tab.connection.value
+  if (current && tab.databases.value.includes(text)) return targetOn(current, text)
+
+  const slash = text.lastIndexOf("/")
+  if (slash > 0) {
+    const part = text.slice(0, slash).trim().toLowerCase()
+    const database = text.slice(slash + 1).trim()
+    const owners = matchConnections((label, conn) => label === part || conn.name.toLowerCase() === part)
+    const candidates = owners.length ? owners : matchConnections((label) => label.includes(part))
+    if (candidates.length === 1 && database) return targetOn(candidates[0], database)
+  }
+
+  const partial = exact.length ? exact : matchConnections((label) => label.includes(query))
+  if (partial.length === 1) return targetOn(partial[0])
+  if (partial.length > 1) {
+    return { error: `"${text}" matches ${partial.length} connections: ${partial.map(connectionLabel).join(", ")}` }
+  }
+  return { error: `No connection or database matches "${text}"` }
+}
+
+// Fetches what the editor and the database picker need for the tab's current target
+function loadCatalog(tab: Tab) {
+  const conn = tab.connection.value
+  const params = tab.params.value
+  if (!conn || !params) return
+  void schemas.fetch(conn.id, schemaKey(conn.id, params.database), params)
+  void databaseLists.fetch(conn.id, conn.id, toConnectionParams(conn))
 }
 
 async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
@@ -266,24 +359,26 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
   if (!tabs.value.includes(tab) || !query || tab.isBusy.value ||
       (hasCellEdits(tab) && !discardPending)) return
   const connection = tab.connection.value
-  if (!connection) {
+  const params = tab.params.value
+  if (!connection || !params) {
     tab.queryError.value = { detail: "Select a connection for this tab first.", hint: null }
     return
   }
-  const params = toConnectionParams(connection)
   tab.isExecuting.value = true
   tab.clearResult()
   try {
     // Capture the originating connection before any asynchronous work.
-    const entry = { connectionName: connectionLabel(connection), timestamp: Date.now(), code: query }
+    const entry = {
+      connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(), code: query,
+    }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
     const result = await invoke<QueryResult>("execute_query", { connection: params, sql: query })
-    if (tab.connection.value === connection) {
+    if (tab.params.value === params) {
       tab.results.value = result
-      if (changesSchema(query)) void fetchSchema(connection, true)
+      if (changesSchema(query)) void schemas.fetch(connection.id, schemaKey(connection.id, params.database), params, true)
     }
   } catch (e) {
-    if (tab.connection.value === connection) {
+    if (tab.params.value === params) {
       const error = e as Partial<PgError> | null
       tab.queryError.value = { detail: error?.detail ?? String(e), hint: error?.hint ?? null }
     }
@@ -298,6 +393,6 @@ export function useConsoleStore() {
   return {
     tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, hasUnsavedDrafts, flushWorkspace,
     selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabConnection,
-    executeQuery, fetchSchema, hasCellEdits,
+    setTabDatabase, resolveConnectTarget, executeQuery, loadCatalog, hasCellEdits,
   }
 }

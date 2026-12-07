@@ -46,7 +46,7 @@ defineEmits<{
           text-gray-400
           border
           border-gray-700
-          >{{ query.connectionName }}</span
+          >{{ query.connectionName }}<template v-if="query.database"> / {{ query.database }}</template></span
         >
         <span shrink-0 text-gray-600 font-mono text-xs mt-0.5>{{ query.date }}</span>
       </div>

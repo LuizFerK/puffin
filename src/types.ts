@@ -14,6 +14,8 @@ export interface SavedQuery {
   id: number
   name: string
   connectionName: string
+  // Missing in entries saved before the console could switch databases
+  database?: string
   date: string
   code: string
 }
@@ -21,6 +23,8 @@ export interface SavedQuery {
 export interface HistoryQuery {
   id: number
   connectionName: string
+  // Missing in entries saved before the console could switch databases
+  database?: string
   timestamp: number
   code: string
 }

@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, watch, type InjectionKey, type Ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
-import type { CellValue, Connection, PgError, QueryResult } from "../types"
-import { toConnectionParams } from "../helpers/connectionHelpers"
+import type { CellValue, PgError, QueryResult } from "../types"
+import type { ConnectionParams } from "../helpers/connectionHelpers"
 import {
   buildRowUpdates,
   cellKey,
@@ -25,7 +25,8 @@ function patchRows(
   return next
 }
 
-export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref<Connection | null>) {
+// `connection` must point at the database the results were read from, so edits never land elsewhere
+export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref<ConnectionParams | null>) {
   // Replaced on every change so the Map stays shallow-reactive
   const pending = shallowRef<PendingEdits>(new Map())
   const editing = ref<{ row: number; col: number } | null>(null)
@@ -106,7 +107,7 @@ export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref
 
     try {
       const updated = await invoke<CellValue[][]>("apply_cell_edits", {
-        connection: toConnectionParams(conn),
+        connection: conn,
         edits: updates,
       })
       // Replacing the result also resets pending edits through the watcher above

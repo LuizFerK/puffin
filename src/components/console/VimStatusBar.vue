@@ -51,11 +51,28 @@ defineExpose({ container })
     >
       {{ modeStyle.label }}
     </span>
-    <div ref="container" class="flex-1 min-w-0 px-2 whitespace-pre overflow-hidden"></div>
+    <div ref="container" class="vim-status-content flex-1 min-w-0 h-full flex items-center px-2 whitespace-pre overflow-hidden"></div>
   </div>
 </template>
 
 <style scoped>
+/* The ex command prompt (a span holding ":" and the input) takes the rest of the line */
+.vim-status-content :deep(span:has(input)) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.vim-status-content :deep(input) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* monaco-vim floats the key buffer right, which flex ignores */
+.vim-status-content > :deep(span:last-child) {
+  margin-left: auto;
+}
+
 .vim-status-bar :deep(input) {
   background: transparent;
   border: none;

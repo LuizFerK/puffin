@@ -9,6 +9,7 @@ import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
+import { defineExCommand } from "../../helpers/vimCommands"
 
 self.MonacoEnvironment = {
   // The cell viewer edits JSON, whose language service runs in its own worker
@@ -23,6 +24,8 @@ const props = defineProps<{
   modelValue: string
   schema: DatabaseSchema | null
   height: number
+  // Handles vim's `:connect <target>` for the current tab; returns a message for the status bar
+  connect: (tabId: string, target: string) => string | undefined
 }>()
 
 const emit = defineEmits<{
@@ -79,12 +82,16 @@ let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
 const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
 let vim: { dispose(): void } | null = null
+let disposeConnectCommand: (() => void) | null = null
 
 // The mode badge is rendered by VimStatusBar; the rest of monaco-vim's status bar stays as is
 class ModeAwareStatusBar extends StatusBar {
   setMode(ev: VimModeState) {
     vimModeState.value = ev
   }
+
+  // VimStatusBar's v-show already handles visibility, and monaco-vim's inline `display: block` would break its flex layout
+  toggleVisibility() {}
 }
 
 function applyTheme() {
@@ -161,6 +168,9 @@ onMounted(() => {
     if (currentId) emit("formatQuery", currentId)
   })
 
+  disposeConnectCommand = defineExCommand(editor, "connect", "conn", (target) =>
+    currentId ? props.connect(currentId, target) : undefined,
+  )
   setVimMode(vimMode.value)
 })
 
@@ -180,6 +190,7 @@ watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel
 onBeforeUnmount(() => {
   // vim hooks into the editor's listeners, so it goes before the editor
   vim?.dispose()
+  disposeConnectCommand?.()
   querySelector?.dispose()
   schemaCompletion?.dispose()
   editor?.dispose()

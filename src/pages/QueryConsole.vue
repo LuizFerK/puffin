@@ -13,8 +13,9 @@ import { connectionLabel } from "../helpers/connectionHelpers"
 
 const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
-  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setQueryText, executeQuery,
-  fetchSchema, hasCellEdits,
+  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText,
+  resolveConnectTarget,
+  executeQuery, loadCatalog, hasCellEdits,
 } = useConsoleStore()
 const { groupedConnections, colorOf } = useConnectionStore()
 const connectionOptions = computed(() => [
@@ -26,8 +27,17 @@ const connectionOptions = computed(() => [
 const { addQuery, formatQuery } = useQueryStore()
 const tabIds = computed(() => tabs.value.map((tab) => tab.id))
 
-watch(() => activeTab.value?.connection.value, (conn) => {
-  if (conn) void fetchSchema(conn)
+const databaseOptions = computed(() => {
+  const tab = activeTab.value
+  const current = tab?.params.value?.database
+  if (!tab || !current) return []
+  // Until the list loads (or if it failed) the current database is still shown
+  const names = tab.databases.value.includes(current) ? tab.databases.value : [current, ...tab.databases.value]
+  return names.map((name) => ({ value: name, label: name }))
+})
+
+watch(() => activeTab.value?.params.value, () => {
+  if (activeTab.value) loadCatalog(activeTab.value)
 }, { immediate: true })
 
 const editorHeight = ref(300)
@@ -102,6 +112,28 @@ function changeConnection(value: string | number, tab: ConsoleTab) {
     (confirmed) => setTabConnection(tab, id, confirmed))
 }
 
+function changeDatabase(value: string | number, tab: ConsoleTab) {
+  const database = String(value)
+  if (database === tab.params.value?.database) return
+  confirmDiscard(tab, "Changing the database clears this tab's results and pending cell edits.",
+    (confirmed) => setTabDatabase(tab, database, confirmed))
+}
+
+function connectFromVim(id: string, target: string) {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (!tab) return
+  const resolved = resolveConnectTarget(tab, target)
+  if ("error" in resolved) return resolved.error
+  if (tab.isBusy.value) return "This tab is busy, try again once it finishes"
+  if (resolved.connectionId === tab.connectionId.value && resolved.database === tab.params.value?.database) {
+    return `Already on ${connectionName(tab)}`
+  }
+  confirmDiscard(tab, "Changing the connection clears this tab's results and pending cell edits.", (confirmed) => {
+    setTabConnection(tab, resolved.connectionId, confirmed)
+    setTabDatabase(tab, resolved.database, confirmed)
+  })
+}
+
 function requestExecute(id: string, sql?: string) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab || tab.isBusy.value) return
@@ -138,7 +170,7 @@ async function saveToCollection() {
   collectionError.value = ""
   try {
     await addQuery({
-      name, connectionName: conn ? connectionLabel(conn) : "No connection",
+      name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
       date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
     })
     tabToSave.value = null
@@ -169,7 +201,8 @@ const tabColor = (tab: ConsoleTab) => (tab.connection.value ? colorOf(tab.connec
 
 function connectionName(tab: ConsoleTab) {
   const conn = tab.connection.value
-  return conn ? connectionLabel(conn) : tab.connectionId.value ? "Connection removed" : "No connection"
+  if (conn) return `${connectionLabel(conn)} / ${tab.params.value!.database}`
+  return tab.connectionId.value ? "Connection removed" : "No connection"
 }
 </script>
 
@@ -223,22 +256,6 @@ function connectionName(tab: ConsoleTab) {
 
       <!-- Toolbar -->
       <div h-12 flex items-center gap-3 px-4 border-b border-gray-800 shrink-0>
-        <Select
-          :key="activeTab.id"
-          aria-label="Connection for this tab"
-          align="start"
-          :model-value="activeTab.connection.value?.id ?? ''"
-          :options="connectionOptions"
-          :disabled="activeTab.isBusy.value"
-          @update:model-value="changeConnection($event, activeTab)"
-        />
-        <span
-          v-if="activeTab.connectionId.value && !activeTab.connection.value"
-          flex items-center gap-1.5 text-xs text-amber-400 shrink-0
-        >
-          <span i-lucide-triangle-alert />
-          Connection removed
-        </span>
         <Button
           icon="i-lucide-play" variant="primary"
           :disabled="activeTab.isBusy.value"
@@ -247,6 +264,36 @@ function connectionName(tab: ConsoleTab) {
         <span text-xs text-gray-600 shrink-0>Ctrl + Enter</span>
         <div flex-1 min-w-0 flex justify-end>
           <span v-if="formatError" text-xs text-red-400 truncate :title="formatError">{{ formatError }}</span>
+        </div>
+        <span
+          v-if="activeTab.connectionId.value && !activeTab.connection.value"
+          flex items-center gap-1.5 text-xs text-amber-400 shrink-0
+        >
+          <span i-lucide-triangle-alert />
+          Connection removed
+        </span>
+        <div flex items-center gap-1.5 shrink-0>
+          <Select
+            :key="activeTab.id"
+            aria-label="Connection for this tab"
+            compact
+            :model-value="activeTab.connection.value?.id ?? ''"
+            :options="connectionOptions"
+            :disabled="activeTab.isBusy.value"
+            @update:model-value="changeConnection($event, activeTab)"
+          />
+          <template v-if="activeTab.params.value">
+            <span text-xs text-gray-600>/</span>
+            <Select
+              :key="`${activeTab.id}-database`"
+              aria-label="Database for this tab"
+              compact
+              :model-value="activeTab.params.value.database"
+              :options="databaseOptions"
+              :disabled="activeTab.isBusy.value"
+              @update:model-value="changeDatabase($event, activeTab)"
+            />
+          </template>
         </div>
         <div flex items-center text-gray-400>
           <Button icon="i-lucide-pencil-ruler" variant="secondary" title="Format SQL" @click="onFormatQuery(activeTab.id)" />
@@ -259,6 +306,7 @@ function connectionName(tab: ConsoleTab) {
         ref="editorRef"
         :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
         :schema="activeTab.schema.value" :height="editorHeight"
+        :connect="connectFromVim"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
