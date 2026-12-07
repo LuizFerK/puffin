@@ -89,6 +89,9 @@ export interface PgError {
   hint: string | null
 }
 
+// Transaction state of a console tab's session; "failed" only accepts a rollback
+export type TxStatus = "idle" | "active" | "failed"
+
 export interface ColumnInfo {
   name: string
   data_type: string

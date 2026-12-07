@@ -5,7 +5,7 @@ import { useQueryStore } from "./queryStore"
 import { connectionLabel, toConnectionParams, type ConnectionParams } from "../helpers/connectionHelpers"
 import { useResultEdits } from "../composables/useResultEdits"
 import { changesSchema } from "../sql/completion"
-import type { Connection, DatabaseSchema, PgError, QueryResult } from "../types"
+import type { Connection, DatabaseSchema, PgError, QueryResult, TxStatus } from "../types"
 
 interface Draft {
   id: string
@@ -90,6 +90,18 @@ const schemas = catalogCache<DatabaseSchema>("fetch_schema")
 const databaseLists = catalogCache<string[]>("list_databases")
 const schemaKey = (connectionId: string, database: string) => `${connectionId}\u0000${database}`
 
+// Each tab runs in its own backend session, keyed by the tab id. Closing it rolls back any open transaction.
+function closeSession(id: string) {
+  invoke("close_session", { sessionId: id }).catch((e) => console.warn("Failed to close console session", e))
+}
+
+type SessionError = PgError & { transaction?: TxStatus }
+
+function toPgError(e: unknown): PgError {
+  const error = e as Partial<PgError> | null
+  return { detail: error?.detail ?? String(e), hint: error?.hint ?? null }
+}
+
 function createTab(draft: Draft) {
   const scope = effectScope(true)
   return scope.run(() => {
@@ -106,20 +118,31 @@ function createTab(draft: Draft) {
     const results = shallowRef<QueryResult | null>(null)
     const queryError = ref<PgError | null>(null)
     const isExecuting = ref(false)
+    const transaction = ref<TxStatus>("idle")
+    // Kept apart from isExecuting so begin, commit and rollback leave the results on screen
+    const isChangingTransaction = ref(false)
     // Results always belong to the current connection and database: changing either clears them below
-    const edits = useResultEdits(results, params)
-    const isBusy = computed(() => isExecuting.value || edits.isApplying.value)
+    const edits = useResultEdits(results, params, {
+      id: draft.id,
+      onTransaction: (status) => { transaction.value = status },
+    })
+    const isBusy = computed(() => isExecuting.value || isChangingTransaction.value || edits.isApplying.value)
 
     function clearResult() {
       edits.discardAll()
       results.value = null
       queryError.value = null
     }
-    watch(params, clearResult, { flush: "sync" })
+    // A new target needs a new session; callers confirm first when that drops an open transaction
+    watch(params, () => {
+      clearResult()
+      closeSession(draft.id)
+      transaction.value = "idle"
+    }, { flush: "sync" })
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, connection, params, schema, databases,
-      results, queryError, isExecuting, edits, isBusy, clearResult,
+      results, queryError, isExecuting, isChangingTransaction, transaction, edits, isBusy, clearResult,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
         id: draft.id, number: draft.number, queryText: queryText.value,
@@ -244,15 +267,22 @@ function hasCellEdits(tab: Tab) {
   return tab.edits.pending.value.size > 0 || tab.edits.editing.value !== null
 }
 
+const hasOpenTransaction = (tab: Tab) => tab.transaction.value !== "idle"
+const hasOpenTransactions = () => tabs.value.some(hasOpenTransaction)
+
+// What leaving the tab's current target would throw away
+const hasUnsavedWork = (tab: Tab) => hasCellEdits(tab) || hasOpenTransaction(tab)
+
 function closeTab(tab: Tab, discardPending = false) {
   const index = tabs.value.indexOf(tab)
-  if (index < 0 || tab.isBusy.value || (hasCellEdits(tab) && !discardPending)) return
+  if (index < 0 || tab.isBusy.value || (hasUnsavedWork(tab) && !discardPending)) return
   closedTabs.value = [tab.draft(), ...closedTabs.value].slice(0, MAX_CLOSED_TABS)
   const remaining = tabs.value.filter((entry) => entry !== tab)
   if (!remaining.length) remaining.push(createTab(newDraft("", activeConnection.value?.id ?? null)))
   tabs.value = remaining
   if (activeTabId.value === tab.id) activeTabId.value = remaining[Math.min(index, remaining.length - 1)].id
   tab.dispose()
+  closeSession(tab.id)
   scheduleSave()
 }
 
@@ -280,7 +310,7 @@ function setQueryText(id: string, queryText: string) {
 
 function setTabConnection(tab: Tab, id: string | null, discardPending = false) {
   if (!tabs.value.includes(tab) || tab.connectionId.value === id || tab.isBusy.value ||
-      (hasCellEdits(tab) && !discardPending) ||
+      (hasUnsavedWork(tab) && !discardPending) ||
       (id !== null && !connectionExists(id))) return
   tab.clearResult()
   tab.connectionId.value = id
@@ -294,7 +324,7 @@ function setTabDatabase(tab: Tab, database: string, discardPending = false) {
   // The connection's own database is stored as null, like in a new tab
   const value = conn && database !== conn.database ? database : null
   if (!tabs.value.includes(tab) || !conn || tab.database.value === value || tab.isBusy.value ||
-      (hasCellEdits(tab) && !discardPending)) return
+      (hasUnsavedWork(tab) && !discardPending)) return
   tab.database.value = value
   scheduleSave()
 }
@@ -372,19 +402,65 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
       connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(), code: query,
     }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
-    const result = await invoke<QueryResult>("execute_query", { connection: params, sql: query })
+    const { transaction, ...result } = await invoke<QueryResult & { transaction: TxStatus }>(
+      "execute_query", { sessionId: tab.id, connection: params, sql: query },
+    )
     if (tab.params.value === params) {
       tab.results.value = result
-      if (changesSchema(query)) void schemas.fetch(connection.id, schemaKey(connection.id, params.database), params, true)
+      tab.transaction.value = transaction
+      // The schema is read over another connection, which only sees DDL once it commits
+      if (changesSchema(query) && transaction === "idle") refreshSchema(connection, params)
     }
   } catch (e) {
     if (tab.params.value === params) {
-      const error = e as Partial<PgError> | null
-      tab.queryError.value = { detail: error?.detail ?? String(e), hint: error?.hint ?? null }
+      tab.queryError.value = toPgError(e)
+      const { transaction } = (e ?? {}) as SessionError
+      if (transaction) tab.transaction.value = transaction
     }
   } finally {
     tab.isExecuting.value = false
   }
+}
+
+function refreshSchema(connection: Connection, params: ConnectionParams) {
+  void schemas.fetch(connection.id, schemaKey(connection.id, params.database), params, true)
+}
+
+function beginTransaction(tab: Tab) {
+  if (hasOpenTransaction(tab)) return
+  return changeTransaction(tab, (params) => invoke("begin_transaction", { sessionId: tab.id, connection: params }))
+}
+
+function endTransaction(tab: Tab, commit: boolean) {
+  if (!hasOpenTransaction(tab)) return
+  return changeTransaction(tab, () => invoke("end_transaction", { sessionId: tab.id, commit }), commit)
+}
+
+async function changeTransaction(
+  tab: Tab, request: (params: ConnectionParams) => Promise<TxStatus>, refreshesSchema = false,
+) {
+  const connection = tab.connection.value
+  const params = tab.params.value
+  if (!tabs.value.includes(tab) || !connection || !params || tab.isBusy.value) return
+  tab.isChangingTransaction.value = true
+  try {
+    const transaction = await request(params)
+    if (tab.params.value !== params) return
+    tab.transaction.value = transaction
+    if (refreshesSchema) refreshSchema(connection, params)
+  } catch (e) {
+    if (tab.params.value !== params) return
+    tab.queryError.value = toPgError(e)
+    const { transaction } = (e ?? {}) as SessionError
+    if (transaction) tab.transaction.value = transaction
+  } finally {
+    tab.isChangingTransaction.value = false
+  }
+}
+
+function cancelQuery(tab: Tab) {
+  if (!tab.isExecuting.value) return
+  invoke("cancel_query", { sessionId: tab.id }).catch((e) => console.warn("Failed to cancel query", e))
 }
 
 export type ConsoleTab = Tab
@@ -393,6 +469,7 @@ export function useConsoleStore() {
   return {
     tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, hasUnsavedDrafts, flushWorkspace,
     selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabConnection,
-    setTabDatabase, resolveConnectTarget, executeQuery, loadCatalog, hasCellEdits,
+    setTabDatabase, resolveConnectTarget, executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits,
+    hasOpenTransaction, hasOpenTransactions,
   }
 }

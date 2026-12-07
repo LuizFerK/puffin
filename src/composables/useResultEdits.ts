@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef, watch, type InjectionKey, type Ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
-import type { CellValue, PgError, QueryResult } from "../types"
+import type { CellValue, PgError, QueryResult, TxStatus } from "../types"
 import type { ConnectionParams } from "../helpers/connectionHelpers"
 import {
   buildRowUpdates,
@@ -25,8 +25,18 @@ function patchRows(
   return next
 }
 
+interface EditSession {
+  id: string
+  // Edits run in the tab's session, joining its open transaction when there is one
+  onTransaction: (status: TxStatus) => void
+}
+
 // `connection` must point at the database the results were read from, so edits never land elsewhere
-export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref<ConnectionParams | null>) {
+export function useResultEdits(
+  results: Ref<QueryResult | null>,
+  connection: Ref<ConnectionParams | null>,
+  session: EditSession,
+) {
   // Replaced on every change so the Map stays shallow-reactive
   const pending = shallowRef<PendingEdits>(new Map())
   const editing = ref<{ row: number; col: number } | null>(null)
@@ -106,16 +116,20 @@ export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref
     isApplying.value = true
 
     try {
-      const updated = await invoke<CellValue[][]>("apply_cell_edits", {
-        connection: conn,
-        edits: updates,
-      })
+      const { rows: updated, transaction } = await invoke<{ rows: CellValue[][]; transaction: TxStatus }>(
+        "apply_cell_edits",
+        { sessionId: session.id, connection: conn, edits: updates },
+      )
+      // A tab that switched targets meanwhile already has a new session
+      if (connection.value === conn) session.onTransaction(transaction)
       // Replacing the result also resets pending edits through the watcher above
       if (results.value === result && connection.value === conn) {
         results.value = { ...result, rows: patchRows(result.rows, targets, updated) }
       }
     } catch (e) {
-      applyError.value = e as PgError
+      const error = e as PgError & { transaction?: TxStatus }
+      if (error.transaction && connection.value === conn) session.onTransaction(error.transaction)
+      applyError.value = { detail: error.detail, hint: error.hint }
     } finally {
       isApplying.value = false
     }

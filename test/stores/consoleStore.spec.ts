@@ -1,6 +1,6 @@
 import { computed, nextTick, ref } from "vue"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Connection, QueryResult } from "../../src/types"
+import type { Connection, QueryResult, TxStatus } from "../../src/types"
 
 const { invoke, addHistoryQuery } = vi.hoisted(() => ({
   invoke: vi.fn(), addHistoryQuery: vi.fn(),
@@ -18,7 +18,8 @@ const target = { ...source, id: "b", name: "Prod", host: "prod" }
 const connections = ref<Connection[]>([])
 const globalId = ref("a")
 const activeConnection = computed(() => connections.value.find((conn) => conn.id === globalId.value) ?? null)
-const result = (label: string) => ({ rows: [[label]] }) as QueryResult
+const result = (label: string, transaction: TxStatus = "idle") =>
+  ({ rows: [[label]], transaction }) as QueryResult & { transaction: TxStatus }
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -42,7 +43,6 @@ beforeEach(() => {
   disk = null
   writeFailed = false
   globalId.value = "a"
-  connections.value = [source, target]
   invoke.mockImplementation(async (command, params) => {
     if (command === "load_console_workspace") return { workspace: disk, legacyQuery: "SELECT 'old draft'" }
     if (command === "save_console_workspace") {
@@ -50,8 +50,11 @@ beforeEach(() => {
       disk = structuredClone(params.workspace)
       return
     }
+    if (command === "close_session") return
     throw new Error(`Unexpected command: ${command}`)
   })
+  // After the mock: stores from earlier tests still watch these connections and close their sessions
+  connections.value = [source, target]
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -110,7 +113,7 @@ describe("console tabs", () => {
     invoke.mockResolvedValueOnce(result("x"))
     await store.executeQuery(tab, "SELECT 1")
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      connection: expect.objectContaining({ host: "dev", database: "analytics" }), sql: "SELECT 1",
+      sessionId: tab.id, connection: expect.objectContaining({ host: "dev", database: "analytics" }), sql: "SELECT 1",
     })
     expect(addHistoryQuery).toHaveBeenCalledWith(expect.objectContaining({ connectionName: "Dev", database: "analytics" }))
     // Edits read their target from the same params as the query
@@ -164,6 +167,73 @@ describe("console tabs", () => {
     expect(resolve("pro")).toEqual({ error: '"pro" matches 2 connections: Prod, Prod Replica' })
     expect(resolve("nothing")).toEqual({ error: 'No connection or database matches "nothing"' })
     expect(resolve(" ")).toEqual({ error: expect.stringContaining("Usage") })
+  })
+
+  it("tracks the session's transaction and only drops it once confirmed", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    invoke.mockResolvedValueOnce(result("", "active"))
+    await store.executeQuery(tab, "BEGIN")
+    expect(tab.transaction.value).toBe("active")
+    expect(store.hasOpenTransactions()).toBe(true)
+
+    // DDL inside the transaction is invisible to the schema connection until it commits
+    invoke.mockResolvedValueOnce(result("", "active"))
+    await store.executeQuery(tab, "CREATE TABLE t (id int)")
+    expect(invoke).not.toHaveBeenCalledWith("fetch_schema", expect.anything())
+
+    invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, transaction: "failed" })
+    await store.executeQuery(tab, "SELECT 1/0")
+    expect(tab.transaction.value).toBe("failed")
+    expect(tab.queryError.value).toEqual({ detail: "division by zero", hint: null })
+
+    store.setTabConnection(tab, "b")
+    store.closeTab(tab)
+    expect(tab.connectionId.value).toBe("a")
+    expect(store.tabs.value).toContain(tab)
+    expect(invoke).not.toHaveBeenCalledWith("close_session", { sessionId: tab.id })
+
+    store.setTabConnection(tab, "b", true)
+    expect(invoke).toHaveBeenCalledWith("close_session", { sessionId: tab.id })
+    expect(tab.transaction.value).toBe("idle")
+    await store.flushWorkspace()
+  })
+
+  it("begins and commits through the session, keeping results, then refreshes the schema", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    invoke.mockResolvedValueOnce(result("kept"))
+    await store.executeQuery(tab, "SELECT 'kept'")
+    invoke.mockResolvedValueOnce("active")
+    await store.beginTransaction(tab)
+    expect(invoke).toHaveBeenCalledWith("begin_transaction", {
+      sessionId: tab.id, connection: expect.objectContaining({ host: "dev" }),
+    })
+    expect(tab.transaction.value).toBe("active")
+    expect(tab.results.value?.rows).toEqual([["kept"]])
+    invoke.mockResolvedValueOnce("idle").mockResolvedValueOnce({ tables: [], search_path: [] })
+    await store.endTransaction(tab, true)
+    expect(invoke).toHaveBeenCalledWith("end_transaction", { sessionId: tab.id, commit: true })
+    expect(invoke).toHaveBeenCalledWith("fetch_schema", expect.anything())
+    expect(tab.transaction.value).toBe("idle")
+    expect(tab.isBusy.value).toBe(false)
+  })
+
+  it("cancels only a running query", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    store.cancelQuery(tab)
+    expect(invoke).not.toHaveBeenCalledWith("cancel_query", expect.anything())
+    const running = deferred<QueryResult>()
+    invoke.mockImplementationOnce(() => running.promise).mockResolvedValueOnce(undefined)
+    const execution = store.executeQuery(tab, "SELECT pg_sleep(10)")
+    store.cancelQuery(tab)
+    expect(invoke).toHaveBeenCalledWith("cancel_query", { sessionId: tab.id })
+    running.resolve(result("done"))
+    await execution
   })
 
   it("numbers tabs once so names never shift when other tabs close", async () => {
@@ -257,10 +327,10 @@ describe("console tabs", () => {
     expect(first.results.value?.rows).toEqual([["Dev"]])
     expect(second.results.value?.rows).toEqual([["Prod"]])
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      connection: expect.objectContaining({ host: "dev", ssl: true }), sql: "SELECT 'Dev'",
+      sessionId: first.id, connection: expect.objectContaining({ host: "dev", ssl: true }), sql: "SELECT 'Dev'",
     })
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      connection: expect.objectContaining({ host: "prod" }), sql: "SELECT 'Prod'",
+      sessionId: second.id, connection: expect.objectContaining({ host: "prod" }), sql: "SELECT 'Prod'",
     })
     expect(addHistoryQuery.mock.calls.map(([entry]) => entry.connectionName)).toEqual(["Dev", "Prod"])
     await nextTick()

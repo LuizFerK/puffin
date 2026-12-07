@@ -18,14 +18,21 @@ self.MonacoEnvironment = {
   },
 }
 
+// A vim ex command run against the current tab; `prefix` is its shortest accepted abbreviation
+export interface ConsoleExCommand {
+  name: string
+  prefix: string
+  // Returns a message for the vim status bar, if any
+  run: (tabId: string, args: string) => string | undefined
+}
+
 const props = defineProps<{
   tabId: string
   tabIds: string[]
   modelValue: string
   schema: DatabaseSchema | null
   height: number
-  // Handles vim's `:connect <target>` for the current tab; returns a message for the status bar
-  connect: (tabId: string, target: string) => string | undefined
+  exCommands: ConsoleExCommand[]
 }>()
 
 const emit = defineEmits<{
@@ -82,7 +89,7 @@ let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
 const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
 let vim: { dispose(): void } | null = null
-let disposeConnectCommand: (() => void) | null = null
+let disposeExCommands: (() => void)[] = []
 
 // The mode badge is rendered by VimStatusBar; the rest of monaco-vim's status bar stays as is
 class ModeAwareStatusBar extends StatusBar {
@@ -168,8 +175,8 @@ onMounted(() => {
     if (currentId) emit("formatQuery", currentId)
   })
 
-  disposeConnectCommand = defineExCommand(editor, "connect", "conn", (target) =>
-    currentId ? props.connect(currentId, target) : undefined,
+  disposeExCommands = props.exCommands.map(({ name, prefix, run }) =>
+    defineExCommand(editor!, name, prefix, (args) => (currentId ? run(currentId, args) : undefined)),
   )
   setVimMode(vimMode.value)
 })
@@ -190,7 +197,7 @@ watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel
 onBeforeUnmount(() => {
   // vim hooks into the editor's listeners, so it goes before the editor
   vim?.dispose()
-  disposeConnectCommand?.()
+  for (const dispose of disposeExCommands) dispose()
   querySelector?.dispose()
   schemaCompletion?.dispose()
   editor?.dispose()

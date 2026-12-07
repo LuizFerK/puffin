@@ -27,9 +27,9 @@ Puffin is a lightweight PostgreSQL GUI built with Tauri, Rust and Vue. It focuse
 
 ## Features
 
-- **Tabbed query console** powered by Monaco. Each tab has its own connection, database, SQL draft, and results. Use Ctrl+Enter to run the statement under the cursor.
+- **Tabbed query console** powered by Monaco. Each tab has its own connection, database, SQL draft, and results, and keeps its own session: transactions (`BEGIN` … `COMMIT`), `SET` and temporary tables carry over between runs, with the transaction state, Commit/Rollback and query cancelling in the toolbar. Use Ctrl+Enter to run the statement under the cursor.
 - **Schema-aware autocomplete** for schemas, tables, views, columns (with their types), table aliases, CTEs, functions and SQL keywords.
-- **Inline cell editing**: right-click a cell, edit it in place, review the highlighted changes and apply them all in a single transaction, after a confirmation that shows how many rows change and the exact SQL that will run.
+- **Inline cell editing**: right-click a cell, edit it in place, review the highlighted changes and apply them all in a single transaction (or a savepoint of the tab's open transaction), after a confirmation that shows how many rows change and the exact SQL that will run.
 - **Backups and restores** with `pg_dump` and `pg_restore`: keep timestamped backups of any connection and restore them into another one, behind a typed confirmation.
 - **Rich type rendering** for numeric, json/jsonb, arrays (including multidimensional), enums, uuid, dates and times, intervals, inet/cidr and bytea.
 - **Copy anything**: a single cell from its context menu, or the whole result set as a pretty table or CSV.

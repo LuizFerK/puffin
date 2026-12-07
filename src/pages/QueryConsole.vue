@@ -4,7 +4,7 @@ import Button from "../components/Button.vue"
 import Select from "../components/Select.vue"
 import Modal from "../components/Modal.vue"
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue"
-import QueryEditor from "../components/console/QueryEditor.vue"
+import QueryEditor, { type ConsoleExCommand } from "../components/console/QueryEditor.vue"
 import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
 import { useQueryStore } from "../stores/queryStore"
 import { useConnectionStore } from "../stores/connectionStore"
@@ -15,7 +15,7 @@ const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
   openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText,
   resolveConnectTarget,
-  executeQuery, loadCatalog, hasCellEdits,
+  executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
 } = useConsoleStore()
 const { groupedConnections, colorOf } = useConnectionStore()
 const connectionOptions = computed(() => [
@@ -94,51 +94,80 @@ function stopDrag() {
 // Modal actions capture the original tab, never the tab selected at confirmation time.
 const discardAction = shallowRef<{ message: string; run: () => void } | null>(null)
 
-function confirmDiscard(tab: ConsoleTab, message: string, run: (confirmed: boolean) => void) {
-  if (hasCellEdits(tab)) {
-    discardAction.value = { message, run: () => run(true) }
-  } else run(false)
+// Asks before `action` throws away the tab's pending cell edits and, when it ends the tab's session,
+// its open transaction
+function confirmDiscard(
+  tab: ConsoleTab, action: string, endsSession: boolean, run: (confirmed: boolean) => void,
+) {
+  const lost = [
+    hasCellEdits(tab) && "pending cell edits",
+    endsSession && hasOpenTransaction(tab) && "open transaction (rolling back its uncommitted changes)",
+  ].filter(Boolean)
+  if (!lost.length) return run(false)
+  discardAction.value = { message: `${action} discards this tab's ${lost.join(" and its ")}.`, run: () => run(true) }
 }
 
 function requestClose(tab: ConsoleTab) {
-  confirmDiscard(tab, "Closing this tab discards its pending cell edits. You can reopen its SQL draft later.",
-    (confirmed) => closeTab(tab, confirmed))
+  confirmDiscard(tab, "Closing this tab", true, (confirmed) => closeTab(tab, confirmed))
 }
 
 function changeConnection(value: string | number, tab: ConsoleTab) {
   const id = String(value) || null
   if (id === tab.connectionId.value) return
-  confirmDiscard(tab, "Changing the connection clears this tab's results and pending cell edits.",
-    (confirmed) => setTabConnection(tab, id, confirmed))
+  confirmDiscard(tab, "Changing the connection", true, (confirmed) => setTabConnection(tab, id, confirmed))
 }
 
 function changeDatabase(value: string | number, tab: ConsoleTab) {
   const database = String(value)
   if (database === tab.params.value?.database) return
-  confirmDiscard(tab, "Changing the database clears this tab's results and pending cell edits.",
-    (confirmed) => setTabDatabase(tab, database, confirmed))
+  confirmDiscard(tab, "Changing the database", true, (confirmed) => setTabDatabase(tab, database, confirmed))
 }
+
+const BUSY_MESSAGE = "This tab is busy, try again once it finishes"
 
 function connectFromVim(id: string, target: string) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab) return
   const resolved = resolveConnectTarget(tab, target)
   if ("error" in resolved) return resolved.error
-  if (tab.isBusy.value) return "This tab is busy, try again once it finishes"
+  if (tab.isBusy.value) return BUSY_MESSAGE
   if (resolved.connectionId === tab.connectionId.value && resolved.database === tab.params.value?.database) {
     return `Already on ${connectionName(tab)}`
   }
-  confirmDiscard(tab, "Changing the connection clears this tab's results and pending cell edits.", (confirmed) => {
+  confirmDiscard(tab, "Changing the connection", true, (confirmed) => {
     setTabConnection(tab, resolved.connectionId, confirmed)
     setTabDatabase(tab, resolved.database, confirmed)
   })
 }
 
+function transactionFromVim(id: string, action: "begin" | "commit" | "rollback") {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (!tab) return
+  if (!tab.connection.value) return "Select a connection for this tab first"
+  if (tab.isBusy.value) return BUSY_MESSAGE
+  if (action === "begin") {
+    if (hasOpenTransaction(tab)) return "A transaction is already open"
+    void beginTransaction(tab)
+    return
+  }
+  if (!hasOpenTransaction(tab)) return "No transaction is open"
+  if (action === "commit" && tab.transaction.value === "failed") {
+    return "The transaction has failed and can only be rolled back"
+  }
+  void endTransaction(tab, action === "commit")
+}
+
+const exCommands: ConsoleExCommand[] = [
+  { name: "connect", prefix: "conn", run: connectFromVim },
+  { name: "begin", prefix: "beg", run: (id) => transactionFromVim(id, "begin") },
+  { name: "commit", prefix: "comm", run: (id) => transactionFromVim(id, "commit") },
+  { name: "rollback", prefix: "roll", run: (id) => transactionFromVim(id, "rollback") },
+]
+
 function requestExecute(id: string, sql?: string) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab || tab.isBusy.value) return
-  confirmDiscard(tab, "Running a new query replaces this tab's results and pending cell edits.",
-    (confirmed) => { void executeQuery(tab, sql, confirmed) })
+  confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, sql, confirmed) })
 }
 
 const formatError = ref("")
@@ -233,6 +262,12 @@ function connectionName(tab: ConsoleTab) {
             >
               <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
               Query {{ tab.number }}
+              <span
+                v-if="hasOpenTransaction(tab)"
+                text="[10px]" font-semibold
+                :class="tab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
+                title="Open transaction"
+              >TX</span>
               <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
             </button>
             <button
@@ -261,9 +296,40 @@ function connectionName(tab: ConsoleTab) {
           :disabled="activeTab.isBusy.value"
           @click="requestExecute(activeTab.id, editorRef?.getQueryAtCursor() ?? undefined)"
         >{{ activeTab.isExecuting.value ? "Running..." : "Execute" }}</Button>
-        <span text-xs text-gray-600 shrink-0>Ctrl + Enter</span>
+        <Button
+          v-if="activeTab.isExecuting.value" size="sm" variant="danger" icon="i-lucide-square"
+          title="Cancel the running query" @click="cancelQuery(activeTab)"
+        >Cancel</Button>
+        <span v-else text-xs text-gray-600 shrink-0>Ctrl + Enter</span>
         <div flex-1 min-w-0 flex justify-end>
           <span v-if="formatError" text-xs text-red-400 truncate :title="formatError">{{ formatError }}</span>
+        </div>
+        <div v-if="activeTab.connection.value" flex items-center gap-1.5 shrink-0>
+          <Button
+            v-if="!hasOpenTransaction(activeTab)" size="sm" variant="secondary" icon="i-lucide-git-branch-plus"
+            title="Begin a transaction: statements stay uncommitted until you commit or roll back"
+            :disabled="activeTab.isBusy.value" @click="beginTransaction(activeTab)"
+          >Begin</Button>
+          <template v-else>
+            <span
+              v-if="activeTab.transaction.value === 'active'"
+              px-1.5 pt-0.5 rounded text="[10px]" bg-amber-500="/10" text-amber-400 border border-amber-500="/30"
+              title="Statements run inside a transaction until you commit or roll it back"
+            >IN TRANSACTION</span>
+            <span
+              v-else
+              px-1.5 pt-0.5 rounded text="[10px]" bg-red-500="/10" text-red-400 border border-red-500="/30"
+              title="A statement failed inside the transaction; only a rollback is possible"
+            >TRANSACTION FAILED</span>
+            <Button
+              v-if="activeTab.transaction.value === 'active'" size="sm" variant="primary" icon="i-lucide-check"
+              :disabled="activeTab.isBusy.value" @click="endTransaction(activeTab, true)"
+            >Commit</Button>
+            <Button
+              size="sm" variant="danger" icon="i-lucide-undo-2"
+              :disabled="activeTab.isBusy.value" @click="endTransaction(activeTab, false)"
+            >Rollback</Button>
+          </template>
         </div>
         <span
           v-if="activeTab.connectionId.value && !activeTab.connection.value"
@@ -306,7 +372,7 @@ function connectionName(tab: ConsoleTab) {
         ref="editorRef"
         :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
         :schema="activeTab.schema.value" :height="editorHeight"
-        :connect="connectFromVim"
+        :ex-commands="exCommands"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
@@ -321,7 +387,7 @@ function connectionName(tab: ConsoleTab) {
       @close="closedMenu = null"
     />
 
-    <Modal :open="Boolean(discardAction)" title="Discard pending cell edits?" @close="discardAction = null">
+    <Modal :open="Boolean(discardAction)" title="Discard changes?" @close="discardAction = null">
       <p text-sm text-gray-400>{{ discardAction?.message }}</p>
       <template #footer>
         <Button variant="secondary" @click="discardAction = null">Cancel</Button>

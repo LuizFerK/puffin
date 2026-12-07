@@ -17,6 +17,7 @@ use tokio_postgres::{config::SslMode, types::Type};
 
 mod console_workspace;
 mod decode;
+mod sessions;
 
 // Rows beyond this are dropped before reaching the UI
 const MAX_ROWS: usize = 500;
@@ -64,7 +65,7 @@ fn decrypt_password(encrypted: String) -> Result<String, String> {
     String::from_utf8(plaintext).map_err(|e| format!("UTF-8 decode failed: {}", e))
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq)]
 struct ConnectionParams {
     host: String,
     port: u16,
@@ -497,7 +498,8 @@ fn libpq_ssl_mode(require: bool) -> &'static str {
     }
 }
 
-// Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require
+// Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require.
+// Also used to cancel queries, which opens a second connection to the server
 fn tls_connector() -> Result<MakeTlsConnector, PgError> {
     let connector = native_tls::TlsConnector::builder()
         .danger_accept_invalid_certs(true)
@@ -534,14 +536,11 @@ async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client,
     Ok(client)
 }
 
-#[tauri::command]
-async fn execute_query(connection: ConnectionParams, sql: String) -> Result<QueryResult, PgError> {
-    let client = connect(connection).await?;
-
+async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, PgError> {
     let start = Instant::now();
 
     let statement = client
-        .prepare(&sql)
+        .prepare(sql)
         .await
         .map_err(|e| format_pg_error(&e))?;
 
@@ -556,7 +555,7 @@ async fn execute_query(connection: ConnectionParams, sql: String) -> Result<Quer
     // tokio-postgres pipelines both queries, so the catalog lookup adds no round trip
     let (rows, (catalog, catalog_tables)) = tokio::try_join!(
         client.query(&statement, &[]),
-        fetch_column_sources(&client, table_oids),
+        fetch_column_sources(client, table_oids),
     )
     .map_err(|e| format_pg_error(&e))?;
 
@@ -581,16 +580,13 @@ async fn execute_query(connection: ConnectionParams, sql: String) -> Result<Quer
     })
 }
 
-#[tauri::command]
-async fn apply_cell_edits(
-    connection: ConnectionParams,
-    edits: Vec<RowUpdate>,
+// Runs inside a transaction or savepoint the caller opens, which rolls back every update on error
+async fn update_rows(
+    client: &tokio_postgres::Client,
+    edits: &[RowUpdate],
 ) -> Result<Vec<Vec<serde_json::Value>>, PgError> {
-    let mut client = connect(connection).await?;
-    let tx = client.transaction().await.map_err(|e| format_pg_error(&e))?;
-
     let mut updated = Vec::with_capacity(edits.len());
-    for edit in &edits {
+    for edit in edits {
         // Typed params skip the implicit prepare round trip; every value is sent as text
         let params: Vec<(&(dyn tokio_postgres::types::ToSql + Sync), Type)> = edit
             .set
@@ -599,12 +595,11 @@ async fn apply_cell_edits(
             .map(|c| (&c.value as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT))
             .collect();
 
-        let rows = tx
+        let rows = client
             .query_typed(&build_update_sql(edit), &params)
             .await
             .map_err(|e| format_pg_error(&e))?;
 
-        // Dropping the transaction on early return rolls back every update in the batch
         if rows.len() != 1 {
             return Err(PgError {
                 detail: format!(
@@ -619,8 +614,6 @@ async fn apply_cell_edits(
 
         updated.push(row_to_json(&rows[0]));
     }
-
-    tx.commit().await.map_err(|e| format_pg_error(&e))?;
 
     Ok(updated)
 }
@@ -992,11 +985,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
+        .manage(sessions::Sessions::default())
         .invoke_handler(tauri::generate_handler![
             encrypt_password,
             decrypt_password,
-            execute_query,
-            apply_cell_edits,
+            sessions::execute_query,
+            sessions::apply_cell_edits,
+            sessions::begin_transaction,
+            sessions::end_transaction,
+            sessions::cancel_query,
+            sessions::close_session,
             preview_cell_edits,
             fetch_schema,
             get_backups_dir,
