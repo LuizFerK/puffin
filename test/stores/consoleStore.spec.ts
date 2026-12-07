@@ -1,0 +1,229 @@
+import { computed, nextTick, ref } from "vue"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Connection, QueryResult } from "../../src/types"
+
+const { invoke, addHistoryQuery } = vi.hoisted(() => ({
+  invoke: vi.fn(), addHistoryQuery: vi.fn(),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("../../src/stores/queryStore", () => ({
+  useQueryStore: () => ({ addHistoryQuery }),
+}))
+vi.mock("../../src/stores/connectionStore", () => ({
+  useConnectionStore: () => ({ connections, activeConnection, loadConnections: async () => {} }),
+}))
+
+const source = { id: "a", name: "Dev", host: "dev", port: 5432, database: "app", username: "user", ssl: true }
+const target = { ...source, id: "b", name: "Prod", host: "prod" }
+const connections = ref<Connection[]>([])
+const globalId = ref("a")
+const activeConnection = computed(() => connections.value.find((conn) => conn.id === globalId.value) ?? null)
+const result = (label: string) => ({ rows: [[label]] }) as QueryResult
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+async function importStore() {
+  return (await import("../../src/stores/consoleStore")).useConsoleStore()
+}
+
+let disk: unknown
+let writeFailed: boolean
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.useFakeTimers()
+  invoke.mockReset()
+  addHistoryQuery.mockReset()
+  addHistoryQuery.mockResolvedValue(undefined)
+  disk = null
+  writeFailed = false
+  globalId.value = "a"
+  connections.value = [source, target]
+  invoke.mockImplementation(async (command, params) => {
+    if (command === "load_console_workspace") return { workspace: disk, legacyQuery: "SELECT 'old draft'" }
+    if (command === "save_console_workspace") {
+      if (writeFailed) throw new Error("Disk full")
+      disk = structuredClone(params.workspace)
+      return
+    }
+    throw new Error(`Unexpected command: ${command}`)
+  })
+})
+afterEach(() => { vi.useRealTimers() })
+
+describe("console tabs", () => {
+  it("migrates the draft, persists closed drafts and restores them without changing their connection", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const first = store.activeTab.value!
+    expect(first.queryText.value).toBe("SELECT 'old draft'")
+    expect(first.connectionId.value).toBe("a")
+    globalId.value = "b"
+    expect(first.connectionId.value).toBe("a")
+    store.openTab()
+    const second = store.activeTab.value!
+    expect(second.connectionId.value).toBe("b")
+    store.setQueryText(second.id, "SELECT 'new draft'")
+    store.closeTab(second)
+    await store.flushWorkspace()
+    vi.resetModules()
+    const reopened = await importStore()
+    await reopened.loadWorkspace()
+    expect(reopened.activeTab.value?.id).toBe(first.id)
+    expect(reopened.closedTabs.value[0].queryText).toBe("SELECT 'new draft'")
+    reopened.restoreTab(second.id)
+    expect(reopened.activeTab.value?.queryText.value).toBe("SELECT 'new draft'")
+    expect(reopened.activeTab.value?.connectionId.value).toBe("b")
+    expect(reopened.activeTab.value?.results.value).toBeNull()
+    await reopened.flushWorkspace()
+  })
+
+  it("opens SQL from History or Collection bound to its recorded connection only when unambiguous", async () => {
+    connections.value = [{ ...source, group: "Team" }, target, { ...target, id: "c", group: "Other" }]
+    const store = await importStore()
+    await store.openQueryInConsole("SELECT 42", "Team Dev")
+    expect(store.tabs.value.map((tab) => tab.queryText.value)).toEqual(["SELECT 'old draft'", "SELECT 42"])
+    expect(store.activeTab.value?.connectionId.value).toBe("a")
+    // Older entries recorded the bare name
+    await store.openQueryInConsole("SELECT 43", "Dev")
+    expect(store.activeTab.value?.connectionId.value).toBe("a")
+    // "Prod" is the label of one connection, so it wins over the other connection's bare name
+    await store.openQueryInConsole("SELECT 44", "Prod")
+    expect(store.activeTab.value?.connectionId.value).toBe("b")
+    connections.value = [{ ...target, group: "A" }, { ...target, id: "c", group: "B" }]
+    await store.openQueryInConsole("SELECT 45", "Prod")
+    expect(store.activeTab.value?.connectionId.value).toBeNull()
+    await store.openQueryInConsole("SELECT 46", "No connection")
+    expect(store.activeTab.value?.connectionId.value).toBeNull()
+  })
+
+  it("numbers tabs once so names never shift when other tabs close", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    store.openTab()
+    store.openTab()
+    expect(store.tabs.value.map((tab) => tab.number)).toEqual([1, 2, 3])
+    store.closeTab(store.tabs.value[0])
+    store.openTab()
+    expect(store.tabs.value.map((tab) => tab.number)).toEqual([2, 3, 4])
+    store.restoreTab(store.closedTabs.value[0].id)
+    expect(store.activeTab.value?.number).toBe(1)
+    await store.flushWorkspace()
+    expect(disk).toMatchObject({ open: [{ number: 2 }, { number: 3 }, { number: 4 }, { number: 1 }] })
+  })
+
+  it("numbers drafts saved before tabs had numbers", async () => {
+    disk = {
+      version: 1, activeTabId: "x",
+      open: [{ id: "x", queryText: "", connectionId: null }, { id: "y", number: 5, queryText: "", connectionId: null }],
+      closed: [{ id: "z", queryText: "", connectionId: null }],
+    }
+    const store = await importStore()
+    await store.loadWorkspace()
+    expect(store.tabs.value.map((tab) => tab.number)).toEqual([6, 5])
+    expect(store.closedTabs.value[0].number).toBe(7)
+  })
+
+  it("keeps only the most recent closed tabs and can clear them", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    for (let i = 0; i < 25; i++) {
+      store.openTab(`SELECT ${i}`)
+      store.closeTab(store.activeTab.value!)
+    }
+    expect(store.closedTabs.value).toHaveLength(20)
+    expect(store.closedTabs.value[0].queryText).toBe("SELECT 24")
+    store.clearClosedTabs()
+    await store.flushWorkspace()
+    expect(disk).toMatchObject({ closed: [] })
+  })
+
+  it("keeps an edited draft in memory on save failure and retries without overwriting it", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const original = disk
+    const tab = store.activeTab.value!
+    writeFailed = true
+    store.setQueryText(tab.id, "SELECT 'not lost'")
+    expect(await store.flushWorkspace()).toBe(false)
+    expect(store.hasUnsavedDrafts()).toBe(true)
+    expect(store.saveError.value).toContain("Disk full")
+    expect(disk).toBe(original)
+    writeFailed = false
+    expect(await store.flushWorkspace()).toBe(true)
+    expect(store.saveError.value).toBe("")
+    expect(disk).toMatchObject({ open: [{ queryText: "SELECT 'not lost'" }] })
+  })
+
+  it("does not replace an invalid workspace with a blank one", async () => {
+    disk = { version: 2, open: [{ id: "old", queryText: "keep this" }] }
+    const store = await importStore()
+    await store.loadWorkspace()
+    expect(store.loadError.value).toContain("Invalid or unsupported")
+    expect(store.tabs.value).toEqual([])
+    expect(await store.flushWorkspace()).toBe(true)
+    expect(invoke).not.toHaveBeenCalledWith("save_console_workspace", expect.anything())
+  })
+
+  it("routes out-of-order query completions and keeps pending edits in the originating tab", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const first = store.activeTab.value!
+    const nextA = deferred<QueryResult>()
+    const nextB = deferred<QueryResult>()
+    invoke.mockImplementationOnce(() => nextA.promise).mockImplementationOnce(() => nextB.promise)
+    const runningA = store.executeQuery(first, "SELECT 'Dev'")
+    store.openTab("SELECT 'Prod'", "b")
+    const second = store.activeTab.value!
+    const runningB = store.executeQuery(second)
+    store.setTabConnection(first, "b")
+    expect(first.connectionId.value).toBe("a")
+    nextB.resolve(result("Prod"))
+    await runningB
+    expect(second.results.value?.rows).toEqual([["Prod"]])
+    expect(first.isExecuting.value).toBe(true)
+    nextA.resolve(result("Dev"))
+    await runningA
+    expect(store.activeTab.value).toBe(second)
+    expect(first.results.value?.rows).toEqual([["Dev"]])
+    expect(second.results.value?.rows).toEqual([["Prod"]])
+    expect(invoke).toHaveBeenCalledWith("execute_query", {
+      connection: expect.objectContaining({ host: "dev", ssl: true }), sql: "SELECT 'Dev'",
+    })
+    expect(invoke).toHaveBeenCalledWith("execute_query", {
+      connection: expect.objectContaining({ host: "prod" }), sql: "SELECT 'Prod'",
+    })
+    expect(addHistoryQuery.mock.calls.map(([entry]) => entry.connectionName)).toEqual(["Dev", "Prod"])
+    await nextTick()
+    first.edits.pending.value = new Map([["0:0", "changed"]])
+    store.selectTab(first.id)
+    store.selectTab(second.id)
+    expect(first.edits.pending.value.size).toBe(1)
+    expect(second.edits.pending.value.size).toBe(0)
+    store.setTabConnection(first, "b")
+    expect(first.connectionId.value).toBe("a")
+    store.setTabConnection(first, "b", true)
+    expect(first.connectionId.value).toBe("b")
+    expect(first.results.value).toBeNull()
+    expect(first.edits.pending.value.size).toBe(0)
+    await store.flushWorkspace()
+  })
+
+  it("keeps the draft but never falls back to the global connection after removal", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const first = store.activeTab.value!
+    globalId.value = "b"
+    connections.value = [target]
+    await store.executeQuery(first, "SELECT 1")
+    expect(first.connectionId.value).toBe("a")
+    expect(first.connection.value).toBeNull()
+    expect(first.queryText.value).toBe("SELECT 'old draft'")
+    expect(first.queryError.value?.detail).toContain("Select a connection")
+    expect(invoke).not.toHaveBeenCalledWith("execute_query", expect.anything())
+  })
+})

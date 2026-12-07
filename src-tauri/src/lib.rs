@@ -15,6 +15,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use postgres_native_tls::MakeTlsConnector;
 use tokio_postgres::{config::SslMode, types::Type};
 
+mod console_workspace;
 mod decode;
 
 // Rows beyond this are dropped before reaching the UI
@@ -985,7 +986,9 @@ pub fn run() {
             get_backups_dir,
             create_backup,
             restore_backup,
-            delete_backup
+            delete_backup,
+            console_workspace::load_console_workspace,
+            console_workspace::save_console_workspace
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

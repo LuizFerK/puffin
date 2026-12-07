@@ -5,9 +5,11 @@ const props = withDefaults(
   defineProps<{
     icon?: string
     variant?: "primary" | "secondary" | "danger" | "ghost-danger"
+    size?: "md" | "sm"
   }>(),
   {
     variant: "secondary",
+    size: "md",
   },
 )
 
@@ -23,6 +25,8 @@ const buttonClass = computed(() => {
   }
   return "bg-transparent text-gray-400 hover:text-gray-200 hover:bg-white/5"
 })
+
+const sizeClass = computed(() => (props.size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"))
 </script>
 
 <template>
@@ -31,18 +35,15 @@ const buttonClass = computed(() => {
     items-center
     gap-2
     h-fit
-    px-3
-    py-2
     rounded-lg
     transition-colors
     duration-200
     cursor-pointer
-    text-sm
     font-medium
     outline-none
     disabled:opacity-40
     disabled:pointer-events-none
-    :class="buttonClass"
+    :class="[buttonClass, sizeClass]"
   >
     <div v-if="icon" :class="icon"></div>
     <slot />

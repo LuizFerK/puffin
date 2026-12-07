@@ -1,7 +1,6 @@
 import { computed, ref, shallowRef, watch, type InjectionKey, type Ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
-import type { CellValue, PgError, QueryResult } from "../types"
-import { useConnectionStore } from "../stores/connectionStore"
+import type { CellValue, Connection, PgError, QueryResult } from "../types"
 import { toConnectionParams } from "../helpers/connectionHelpers"
 import {
   buildRowUpdates,
@@ -26,9 +25,7 @@ function patchRows(
   return next
 }
 
-export function useResultEdits(results: Ref<QueryResult | null>) {
-  const { activeConnection } = useConnectionStore()
-
+export function useResultEdits(results: Ref<QueryResult | null>, connection: Ref<Connection | null>) {
   // Replaced on every change so the Map stays shallow-reactive
   const pending = shallowRef<PendingEdits>(new Map())
   const editing = ref<{ row: number; col: number } | null>(null)
@@ -101,7 +98,7 @@ export function useResultEdits(results: Ref<QueryResult | null>) {
 
   async function apply() {
     const result = results.value
-    const conn = activeConnection.value
+    const conn = connection.value
     if (!result || !conn || pending.value.size === 0 || isApplying.value) return
 
     const { updates, targets } = rowUpdates.value
@@ -113,7 +110,9 @@ export function useResultEdits(results: Ref<QueryResult | null>) {
         edits: updates,
       })
       // Replacing the result also resets pending edits through the watcher above
-      results.value = { ...result, rows: patchRows(result.rows, targets, updated) }
+      if (results.value === result && connection.value === conn) {
+        results.value = { ...result, rows: patchRows(result.rows, targets, updated) }
+      }
     } catch (e) {
       applyError.value = e as PgError
     } finally {

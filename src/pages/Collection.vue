@@ -7,9 +7,10 @@ import QueryList from "../components/collection/QueryList.vue"
 import QueryPreview from "../components/collection/QueryPreview.vue"
 import { useQueryStore } from "../stores/queryStore"
 import type { SavedQuery } from "../types"
+import { useConsoleStore } from "../stores/consoleStore"
 
-const { savedQueries, loadQueries, removeQuery, updateConsoleState } =
-  useQueryStore()
+const { savedQueries, loadQueries, removeQuery } = useQueryStore()
+const { openQueryInConsole } = useConsoleStore()
 const router = useRouter()
 
 onMounted(() => loadQueries())
@@ -17,7 +18,7 @@ onMounted(() => loadQueries())
 const activeQueryId = ref<number | null>(null)
 
 async function copyQuery(query: SavedQuery) {
-  await updateConsoleState({ queryText: query.code })
+  await openQueryInConsole(query.code, query.connectionName)
   router.push("/")
 }
 

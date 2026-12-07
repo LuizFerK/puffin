@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from "vue"
+import { ref, onMounted, onBeforeUnmount, toRef, watch } from "vue"
 import * as monaco from "monaco-editor"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
 import jsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker"
-import { useQueryStore } from "../../stores/queryStore"
+import type { DatabaseSchema } from "../../types"
 import { useQuerySelector } from "../../composables/useQuerySelector"
 import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
@@ -18,20 +18,60 @@ self.MonacoEnvironment = {
 }
 
 const props = defineProps<{
+  tabId: string
+  tabIds: string[]
   modelValue: string
+  schema: DatabaseSchema | null
   height: number
 }>()
 
 const emit = defineEmits<{
-  "update:modelValue": [value: string]
-  formatQuery: []
-  execute: [query: string]
+  "update:modelValue": [tabId: string, value: string]
+  formatQuery: [tabId: string]
+  execute: [tabId: string, query: string]
 }>()
 
 const editorContainer = ref<HTMLElement | null>(null)
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
 
-const { schemaInfo } = useQueryStore()
+const models = new Map<string, {
+  model: monaco.editor.ITextModel
+  viewState: monaco.editor.ICodeEditorViewState | null
+}>()
+let currentId: string | null = null
+let syncing = false
+
+function syncModel() {
+  if (!editor) return
+  syncing = true
+  try {
+    if (currentId !== props.tabId) {
+      const previous = currentId && models.get(currentId)
+      if (previous) previous.viewState = editor.saveViewState()
+      let next = models.get(props.tabId)
+      if (!next) {
+        next = { model: monaco.editor.createModel(props.modelValue, "sql"), viewState: null }
+        models.set(props.tabId, next)
+      }
+      currentId = props.tabId
+      editor.setModel(next.model)
+      if (next.viewState) editor.restoreViewState(next.viewState)
+    }
+    if (editor.getValue() !== props.modelValue) {
+      const model = editor.getModel()!
+      editor.pushUndoStop()
+      editor.executeEdits("console", [{ range: model.getFullModelRange(), text: props.modelValue }])
+      editor.pushUndoStop()
+    }
+    for (const [id, { model }] of models) {
+      if (props.tabIds.includes(id)) continue
+      model.dispose()
+      models.delete(id)
+    }
+  } finally {
+    syncing = false
+  }
+}
 const { syntaxColors, vimMode } = useSettingsStore()
 let querySelector: ReturnType<typeof useQuerySelector> | null = null
 let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
@@ -84,8 +124,7 @@ onMounted(() => {
   if (!editorContainer.value) return
 
   editor = monaco.editor.create(editorContainer.value, {
-    value: props.modelValue,
-    language: "sql",
+    model: null,
     automaticLayout: true,
     fontSize: 14,
     // Only schema-aware suggestions; words from the buffer are mostly noise in SQL
@@ -101,23 +140,25 @@ onMounted(() => {
   // Monaco caches glyph widths at creation; if the font finishes loading later the cursor drifts.
   document.fonts.ready.then(() => monaco.editor.remeasureFonts())
 
+  syncModel()
+
   // Set up query selector (highlight + cursor detection)
   querySelector = useQuerySelector(editor)
 
-  schemaCompletion = useSchemaCompletion(editor, schemaInfo)
+  schemaCompletion = useSchemaCompletion(editor, toRef(props, "schema"))
 
   editor.onDidChangeModelContent(() => {
-    emit("update:modelValue", editor?.getValue() || "")
+    if (!syncing && currentId && editor) emit("update:modelValue", currentId, editor.getValue())
   })
 
   // Bind Ctrl+Enter (Cmd+Enter on Mac) to execute
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
     const query = querySelector?.getQueryAtCursor()
-    if (query) emit("execute", query)
+    if (query && currentId) emit("execute", currentId, query)
   })
 
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-    emit('formatQuery')
+    if (currentId) emit("formatQuery", currentId)
   })
 
   setVimMode(vimMode.value)
@@ -134,23 +175,16 @@ function getQueryAtCursor(): string | null {
 
 defineExpose({ getQueryAtCursor })
 
-watch(
-  () => props.modelValue,
-  (newValue) => {
-    if (editor && editor.getValue() !== newValue) {
-      editor.setValue(newValue)
-    }
-  },
-)
+watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel)
 
 onBeforeUnmount(() => {
   // vim hooks into the editor's listeners, so it goes before the editor
   vim?.dispose()
   querySelector?.dispose()
   schemaCompletion?.dispose()
-  if (editor) {
-    editor.dispose()
-  }
+  editor?.dispose()
+  for (const { model } of models.values()) model.dispose()
+  models.clear()
 })
 </script>
 

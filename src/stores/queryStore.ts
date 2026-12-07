@@ -1,53 +1,23 @@
-import { ref, shallowRef, computed, watch } from "vue"
+import { ref, computed } from "vue"
 import { lazyStore } from "../helpers/storeHelpers"
-import { invoke } from "@tauri-apps/api/core"
 import { format } from 'sql-formatter'
-import type { SavedQuery, HistoryQuery, QueryConsoleState, DatabaseSchema } from "../types"
-import { useConnectionStore } from "./connectionStore"
-import { toConnectionParams } from "../helpers/connectionHelpers"
+import type { SavedQuery, HistoryQuery } from "../types"
 import { useSettingsStore, RETENTION_MS } from "./settingsStore"
 
 const STORE_FILE = "queries.json"
 
 const savedQueries = ref<SavedQuery[]>([])
 const historyQueries = ref<HistoryQuery[]>([])
-const consoleState = ref<QueryConsoleState>({
-  queryText: "",
-})
 const loaded = ref(false)
-// Shallow: the schema can hold thousands of tables and is only ever replaced whole
-const schemaInfo = shallowRef<DatabaseSchema | null>(null)
 
 const getStore = lazyStore(STORE_FILE)
 
+// Writes both lists whole, so every mutator loads first to never overwrite them with empty arrays
 async function persist() {
   const s = await getStore()
   await s.set("savedQueries", savedQueries.value)
   await s.set("historyQueries", historyQueries.value)
-  await s.set("consoleState", consoleState.value)
 }
-
-async function fetchSchema() {
-  const { activeConnection } = useConnectionStore()
-  const conn = activeConnection.value
-  if (!conn) {
-    schemaInfo.value = null
-    return
-  }
-  try {
-    schemaInfo.value = await invoke<DatabaseSchema>("fetch_schema", { connection: toConnectionParams(conn) })
-  } catch (e) {
-    console.error("Failed to fetch schema", e)
-    schemaInfo.value = null
-  }
-}
-
-// Watch active connection to fetch schema when it changes
-watch(
-  () => useConnectionStore().activeConnection.value,
-  () => fetchSchema(),
-  { immediate: true },
-)
 
 // --- Public API ---
 
@@ -56,8 +26,14 @@ const nextId = computed(() => {
   return maxId + 1
 })
 
-async function loadQueries() {
-  if (loaded.value) return
+let loading: Promise<void> | undefined
+
+function loadQueries() {
+  if (loaded.value) return Promise.resolve()
+  return loading ??= readQueries().finally(() => { loading = undefined })
+}
+
+async function readQueries() {
   const s = await getStore()
 
   const rawQueries = await s.get<SavedQuery[]>("savedQueries")
@@ -70,20 +46,17 @@ async function loadQueries() {
     historyQueries.value = rawHistory
   }
 
-  const rawConsole = await s.get<QueryConsoleState>("consoleState")
-  if (rawConsole) {
-    consoleState.value = rawConsole
-  }
-
   loaded.value = true
 }
 
 async function addQuery(query: Omit<SavedQuery, "id">) {
+  await loadQueries()
   savedQueries.value.push({ id: nextId.value, ...query })
   await persist()
 }
 
 async function removeQuery(id: number) {
+  await loadQueries()
   savedQueries.value = savedQueries.value.filter((q) => q.id !== id)
   await persist()
 }
@@ -115,23 +88,21 @@ function pruneHistory() {
 }
 
 async function addHistoryQuery(query: Omit<HistoryQuery, "id">) {
+  await loadQueries()
   historyQueries.value.unshift({ id: nextHistoryId.value, ...query })
   pruneHistory()
   await persist()
 }
 
 async function removeHistoryQuery(id: number) {
+  await loadQueries()
   historyQueries.value = historyQueries.value.filter((q) => q.id !== id)
   await persist()
 }
 
 async function clearHistory() {
+  await loadQueries()
   historyQueries.value = []
-  await persist()
-}
-
-async function updateConsoleState(state: Partial<QueryConsoleState>) {
-  consoleState.value = { ...consoleState.value, ...state }
   await persist()
 }
 
@@ -150,9 +121,7 @@ export function useQueryStore() {
   return {
     savedQueries,
     historyQueries,
-    consoleState,
     loaded,
-    schemaInfo,
     loadQueries,
     addQuery,
     removeQuery,
@@ -160,8 +129,6 @@ export function useQueryStore() {
     removeHistoryQuery,
     pruneHistory,
     clearHistory,
-    updateConsoleState,
     formatQuery,
-    fetchSchema,
   }
 }

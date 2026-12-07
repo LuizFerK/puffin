@@ -8,6 +8,9 @@ import HistoryPreview from "../components/history/HistoryPreview.vue"
 import { useQueryStore } from "../stores/queryStore"
 import { useSettingsStore } from "../stores/settingsStore"
 import type { HistoryQuery } from "../types"
+import { useConsoleStore } from "../stores/consoleStore"
+
+const { openQueryInConsole } = useConsoleStore()
 
 const {
   historyQueries,
@@ -15,7 +18,6 @@ const {
   removeHistoryQuery,
   pruneHistory,
   clearHistory,
-  updateConsoleState,
 } = useQueryStore()
 const { loadSettings } = useSettingsStore()
 const router = useRouter()
@@ -29,7 +31,7 @@ onMounted(async () => {
 const activeQueryId = ref<number | null>(null)
 
 async function copyQuery(query: HistoryQuery) {
-  await updateConsoleState({ queryText: query.code })
+  await openQueryInConsole(query.code, query.connectionName)
   router.push("/")
 }
 
