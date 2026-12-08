@@ -9,7 +9,7 @@ import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
-import { defineExCommand } from "../../helpers/vimCommands"
+import { defineExCommand, forwardDeadKeys } from "../../helpers/vimCommands"
 
 self.MonacoEnvironment = {
   // The cell viewer edits JSON, whose language service runs in its own worker
@@ -90,6 +90,7 @@ const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
 let vim: { dispose(): void } | null = null
 let disposeExCommands: (() => void)[] = []
+let disposeDeadKeys: (() => void) | null = null
 
 // The mode badge is rendered by VimStatusBar; the rest of monaco-vim's status bar stays as is
 class ModeAwareStatusBar extends StatusBar {
@@ -175,6 +176,8 @@ onMounted(() => {
     if (currentId) emit("formatQuery", currentId)
   })
 
+  disposeDeadKeys = forwardDeadKeys(editor, () => vim)
+
   disposeExCommands = props.exCommands.map(({ name, prefix, run }) =>
     defineExCommand(editor!, name, prefix, (args) => (currentId ? run(currentId, args) : undefined)),
   )
@@ -198,6 +201,7 @@ onBeforeUnmount(() => {
   // vim hooks into the editor's listeners, so it goes before the editor
   vim?.dispose()
   for (const dispose of disposeExCommands) dispose()
+  disposeDeadKeys?.()
   querySelector?.dispose()
   schemaCompletion?.dispose()
   editor?.dispose()
