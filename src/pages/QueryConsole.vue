@@ -10,6 +10,8 @@ import { useQueryStore } from "../stores/queryStore"
 import { useConnectionStore } from "../stores/connectionStore"
 import { useConsoleStore, type ConsoleTab } from "../stores/consoleStore"
 import { connectionLabel } from "../helpers/connectionHelpers"
+import { useSettingsStore } from "../stores/settingsStore"
+import { destructiveStatement } from "../sql/completion"
 
 const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
@@ -93,6 +95,8 @@ function stopDrag() {
 
 // Modal actions capture the original tab, never the tab selected at confirmation time.
 const discardAction = shallowRef<{ message: string; run: () => void } | null>(null)
+const destructiveRun = shallowRef<{ title: string; message: string; run: () => void } | null>(null)
+const { confirmDestructive } = useSettingsStore()
 
 // Asks before `action` throws away the tab's pending cell edits and, when it ends the tab's session,
 // its open transaction
@@ -167,7 +171,12 @@ const exCommands: ConsoleExCommand[] = [
 function requestExecute(id: string, sql?: string) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab || tab.isBusy.value) return
-  confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, sql, confirmed) })
+  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, sql, confirmed) })
+  const verb = confirmDestructive.value ? destructiveStatement(sql || tab.queryText.value) : null
+  if (!verb) return run()
+  destructiveRun.value = verb === "TRUNCATE"
+    ? { title: "Run TRUNCATE?", message: "TRUNCATE removes every row from the table.", run }
+    : { title: `${verb} without WHERE`, message: `This ${verb} has no WHERE clause and will affect every row in the table.`, run }
 }
 
 const formatError = ref("")
@@ -392,6 +401,14 @@ function connectionName(tab: ConsoleTab) {
       <template #footer>
         <Button variant="secondary" @click="discardAction = null">Cancel</Button>
         <Button variant="danger" @click="discardAction?.run(); discardAction = null">Discard and Continue</Button>
+      </template>
+    </Modal>
+
+    <Modal :open="Boolean(destructiveRun)" :title="destructiveRun?.title" @close="destructiveRun = null">
+      <p text-sm text-gray-400>{{ destructiveRun?.message }}</p>
+      <template #footer>
+        <Button variant="secondary" @click="destructiveRun = null">Cancel</Button>
+        <Button variant="danger" @click="destructiveRun?.run(); destructiveRun = null">Run Anyway</Button>
       </template>
     </Modal>
 
