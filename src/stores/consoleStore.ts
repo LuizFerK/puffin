@@ -4,8 +4,9 @@ import { useConnectionStore } from "./connectionStore"
 import { useQueryStore } from "./queryStore"
 import { connectionLabel, toConnectionParams, type ConnectionParams } from "../helpers/connectionHelpers"
 import { useResultEdits } from "../composables/useResultEdits"
-import { changesSchema } from "../sql/completion"
-import type { Connection, DatabaseSchema, PgError, QueryResult, TxStatus } from "../types"
+import { useConsoleOutput, type NewOutputEntry } from "../composables/useConsoleOutput"
+import { changesSchema, statementCommand } from "../sql/completion"
+import type { Connection, DatabaseSchema, PgError, QueryResult, Settled, TxStatus } from "../types"
 
 interface Draft {
   id: string
@@ -95,12 +96,18 @@ function closeSession(id: string) {
   invoke("close_session", { sessionId: id }).catch((e) => console.warn("Failed to close console session", e))
 }
 
-type SessionError = PgError & { transaction?: TxStatus }
+type SessionError = PgError & Partial<Settled>
 
 function toPgError(e: unknown): PgError {
   const error = e as Partial<PgError> | null
-  return { detail: error?.detail ?? String(e), hint: error?.hint ?? null }
+  return { detail: error?.detail ?? String(e), hint: error?.hint ?? null, ...(error?.code ? { code: error.code } : {}) }
 }
+
+// Commands whose changes an open transaction can still roll back
+const CHANGES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "COMMENT"])
+// Commands Postgres reports a row count for, besides any that return rows
+const COUNTED = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "FETCH", "MOVE", "COPY"])
+const COMMITS = new Set(["COMMIT", "END"])
 
 function createTab(draft: Draft) {
   const scope = effectScope(true)
@@ -121,10 +128,30 @@ function createTab(draft: Draft) {
     const transaction = ref<TxStatus>("idle")
     // Kept apart from isExecuting so begin, commit and rollback leave the results on screen
     const isChangingTransaction = ref(false)
+    const output = useConsoleOutput()
+    const resultView = ref<"results" | "output">("results")
+
+    // Logs a finished command and moves the tab to the transaction status it left the session in
+    function record(entry: NewOutputEntry, after: TxStatus | undefined, committed = false) {
+      const before = transaction.value
+      if (connection.value && params.value) output.target(`${connectionLabel(connection.value)} / ${params.value.database}`)
+      // COMMIT of a failed block is a rollback
+      if (after) output.transition(before, after, committed && before === "active")
+      const uncommitted = !entry.error && CHANGES.has(entry.command ?? "") && after !== undefined && after !== "idle"
+      output.add(uncommitted ? { ...entry, fate: "uncommitted" } : entry)
+      if (after === "failed" && before !== "failed") {
+        output.add({ kind: "event", text: "The transaction failed: every statement is rejected until it is rolled back" })
+      }
+      if (after) transaction.value = after
+    }
+
     // Results always belong to the current connection and database: changing either clears them below
     const edits = useResultEdits(results, params, {
       id: draft.id,
-      onTransaction: (status) => { transaction.value = status },
+      onApplied: ({ rowCount, transaction: after, notices, error }) => record({
+        kind: "command", text: `Cell edits (${rowCount} ${rowCount === 1 ? "row" : "rows"})`, command: "UPDATE",
+        rowCount: error ? undefined : rowCount, notices, error,
+      }, after),
     })
     const isBusy = computed(() => isExecuting.value || isChangingTransaction.value || edits.isApplying.value)
 
@@ -137,12 +164,17 @@ function createTab(draft: Draft) {
     watch(params, () => {
       clearResult()
       closeSession(draft.id)
+      if (transaction.value !== "idle") {
+        output.transition(transaction.value, "idle", false)
+        output.add({ kind: "event", text: "Switching the target closed the session and rolled back its open transaction" })
+      }
       transaction.value = "idle"
     }, { flush: "sync" })
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, connection, params, schema, databases,
       results, queryError, isExecuting, isChangingTransaction, transaction, edits, isBusy, clearResult,
+      output, resultView, record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
         id: draft.id, number: draft.number, queryText: queryText.value,
@@ -396,26 +428,33 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
   }
   tab.isExecuting.value = true
   tab.clearResult()
+  const command = statementCommand(query)
   try {
     // Capture the originating connection before any asynchronous work.
     const entry = {
       connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(), code: query,
     }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
-    const { transaction, ...result } = await invoke<QueryResult & { transaction: TxStatus }>(
+    const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
       "execute_query", { sessionId: tab.id, connection: params, sql: query },
     )
     if (tab.params.value === params) {
       tab.results.value = result
-      tab.transaction.value = transaction
+      tab.record({
+        kind: "command", text: query, sql: query, command, notices, elapsedMs: result.elapsed_ms,
+        rowCount: result.columns?.length || COUNTED.has(command) ? result.row_count : undefined,
+        // A command without a result set returns no rows but still reports how many it changed
+        shownRows: result.columns?.length && result.rows.length < result.row_count ? result.rows.length : undefined,
+      }, transaction, COMMITS.has(command))
       // The schema is read over another connection, which only sees DDL once it commits
       if (changesSchema(query) && transaction === "idle") refreshSchema(connection, params)
     }
   } catch (e) {
     if (tab.params.value === params) {
-      tab.queryError.value = toPgError(e)
-      const { transaction } = (e ?? {}) as SessionError
-      if (transaction) tab.transaction.value = transaction
+      const error = toPgError(e)
+      tab.queryError.value = error
+      const { transaction, notices } = (e ?? {}) as SessionError
+      tab.record({ kind: "command", text: query, sql: query, command, error, notices }, transaction)
     }
   } finally {
     tab.isExecuting.value = false
@@ -428,31 +467,32 @@ function refreshSchema(connection: Connection, params: ConnectionParams) {
 
 function beginTransaction(tab: Tab) {
   if (hasOpenTransaction(tab)) return
-  return changeTransaction(tab, (params) => invoke("begin_transaction", { sessionId: tab.id, connection: params }))
+  return changeTransaction(tab, "BEGIN", (params) => invoke("begin_transaction", { sessionId: tab.id, connection: params }))
 }
 
 function endTransaction(tab: Tab, commit: boolean) {
   if (!hasOpenTransaction(tab)) return
-  return changeTransaction(tab, () => invoke("end_transaction", { sessionId: tab.id, commit }), commit)
+  return changeTransaction(tab, commit ? "COMMIT" : "ROLLBACK", () => invoke("end_transaction", { sessionId: tab.id, commit }))
 }
 
 async function changeTransaction(
-  tab: Tab, request: (params: ConnectionParams) => Promise<TxStatus>, refreshesSchema = false,
+  tab: Tab, command: "BEGIN" | "COMMIT" | "ROLLBACK", request: (params: ConnectionParams) => Promise<Settled>,
 ) {
   const connection = tab.connection.value
   const params = tab.params.value
   if (!tabs.value.includes(tab) || !connection || !params || tab.isBusy.value) return
   tab.isChangingTransaction.value = true
   try {
-    const transaction = await request(params)
+    const { transaction, notices } = await request(params)
     if (tab.params.value !== params) return
-    tab.transaction.value = transaction
-    if (refreshesSchema) refreshSchema(connection, params)
+    tab.record({ kind: "command", text: command, sql: command, command, notices }, transaction, command === "COMMIT")
+    if (command === "COMMIT") refreshSchema(connection, params)
   } catch (e) {
     if (tab.params.value !== params) return
-    tab.queryError.value = toPgError(e)
-    const { transaction } = (e ?? {}) as SessionError
-    if (transaction) tab.transaction.value = transaction
+    const error = toPgError(e)
+    tab.queryError.value = error
+    const { transaction, notices } = (e ?? {}) as SessionError
+    tab.record({ kind: "command", text: command, sql: command, command, error, notices }, transaction)
   } finally {
     tab.isChangingTransaction.value = false
   }

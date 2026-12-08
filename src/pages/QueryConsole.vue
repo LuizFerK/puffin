@@ -385,7 +385,7 @@ function connectionName(tab: ConsoleTab) {
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
-      <ConsoleTabResults :key="activeTab.id" :tab="activeTab" />
+      <ConsoleTabResults :key="activeTab.id" :tab="activeTab" @append-sql="(sql) => editorRef?.appendText(sql)" />
     </template>
 
     <ContextMenu

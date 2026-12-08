@@ -87,6 +87,22 @@ export interface RowUpdate {
 export interface PgError {
   detail: string
   hint: string | null
+  // SQLSTATE, when the server reported the error
+  code?: string
+}
+
+// A NOTICE or WARNING the server sent while running a statement
+export interface Notice {
+  severity: string
+  message: string
+  detail: string | null
+  hint: string | null
+}
+
+// Where a console command left its tab's session
+export interface Settled {
+  transaction: TxStatus
+  notices: Notice[]
 }
 
 // Transaction state of a console tab's session; "failed" only accepts a rollback

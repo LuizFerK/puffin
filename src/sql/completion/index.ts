@@ -3,7 +3,7 @@ import { analyze, type Suggestion } from "./context"
 import { FUNCTIONS, RESERVED } from "./keywords"
 import { sameIdentifier, type Scope, type ScopeEntry } from "./scope"
 import { buildStructure, levelTokens, splitStatements } from "./statement"
-import { isWord } from "./tokenizer"
+import { isWord, type Token } from "./tokenizer"
 
 export type ItemKind =
   | "keyword"
@@ -258,6 +258,18 @@ export type DestructiveStatement = "UPDATE" | "DELETE" | "TRUNCATE"
 
 const MAIN_VERBS = ["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"]
 
+// The token naming what a statement level does, past a WITH and its CTE list
+const verbOf = (level: Token[]) =>
+  isWord(level[0], "WITH") ? level.find((t) => isWord(t, ...MAIN_VERBS)) : level[0]
+
+/** The command `sql` runs, named like Postgres' command tags: "SELECT", "UPDATE", "CREATE"… */
+export function statementCommand(sql: string): string {
+  const statement = splitStatements(sql).find((s) => s.tokens.length)
+  if (!statement) return "QUERY"
+  const structure = buildStructure(statement.tokens)
+  return verbOf(levelTokens(structure, structure.groups[0]))?.upper || "QUERY"
+}
+
 /** The first statement in `sql` that changes every row of a table: UPDATE or DELETE without WHERE, or TRUNCATE. */
 export function destructiveStatement(sql: string): DestructiveStatement | null {
   for (const { tokens } of splitStatements(sql)) {
@@ -266,7 +278,7 @@ export function destructiveStatement(sql: string): DestructiveStatement | null {
     // it, and a data-modifying CTE like WITH x AS (DELETE FROM t) needs its own
     for (const group of structure.groups) {
       const level = levelTokens(structure, group)
-      const verb = isWord(level[0], "WITH") ? level.find((t) => isWord(t, ...MAIN_VERBS)) : level[0]
+      const verb = verbOf(level)
       if (isWord(verb, "TRUNCATE")) return "TRUNCATE"
       if (isWord(verb, "UPDATE", "DELETE") && !level.some((t) => isWord(t, "WHERE"))) {
         return verb!.upper as DestructiveStatement

@@ -7,7 +7,8 @@ import type { CellValue } from "../../types"
 import ResultsPanel from "./ResultsPanel.vue"
 
 const { tab } = defineProps<{ tab: ConsoleTab }>()
-const { results, queryError, isExecuting, edits } = tab
+defineEmits<{ "append-sql": [sql: string] }>()
+const { results, queryError, isExecuting, edits, output, resultView } = tab
 provide(RESULT_EDITS_KEY, edits)
 
 const copyTooltip = ref<{ x: number; y: number } | null>(null)
@@ -29,7 +30,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :results="results"
     :error="queryError"
     :is-executing="isExecuting"
+    :view="resultView"
+    :output="output.entries.value"
     @copy-cell="copyCell"
+    @update:view="(view) => { tab.resultView.value = view }"
+    @clear-output="output.clear()"
+    @append-sql="(sql) => $emit('append-sql', sql)"
   />
   <div
     v-if="copyTooltip"

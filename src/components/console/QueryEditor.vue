@@ -193,7 +193,20 @@ function getQueryAtCursor(): string | null {
   return querySelector?.getQueryAtCursor() ?? null
 }
 
-defineExpose({ getQueryAtCursor })
+// Adds `text` after a blank line, which makes it a statement of its own, and puts the cursor on it
+function appendText(text: string) {
+  const model = editor?.getModel()
+  if (!editor || !model) return
+  const end = model.getFullModelRange().getEndPosition()
+  const separator = model.getValueLength() ? "\n\n" : ""
+  editor.executeEdits("append", [{ range: monaco.Range.fromPositions(end), text: separator + text }])
+  const start = { lineNumber: end.lineNumber + (separator ? 2 : 0), column: separator ? 1 : end.column }
+  editor.setPosition(start)
+  editor.revealPositionInCenter(start)
+  editor.focus()
+}
+
+defineExpose({ getQueryAtCursor, appendText })
 
 watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel)
 

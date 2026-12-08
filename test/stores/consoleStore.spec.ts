@@ -206,14 +206,14 @@ describe("console tabs", () => {
     const tab = store.activeTab.value!
     invoke.mockResolvedValueOnce(result("kept"))
     await store.executeQuery(tab, "SELECT 'kept'")
-    invoke.mockResolvedValueOnce("active")
+    invoke.mockResolvedValueOnce({ transaction: "active", notices: [] })
     await store.beginTransaction(tab)
     expect(invoke).toHaveBeenCalledWith("begin_transaction", {
       sessionId: tab.id, connection: expect.objectContaining({ host: "dev" }),
     })
     expect(tab.transaction.value).toBe("active")
     expect(tab.results.value?.rows).toEqual([["kept"]])
-    invoke.mockResolvedValueOnce("idle").mockResolvedValueOnce({ tables: [], search_path: [] })
+    invoke.mockResolvedValueOnce({ transaction: "idle", notices: [] }).mockResolvedValueOnce({ tables: [], search_path: [] })
     await store.endTransaction(tab, true)
     expect(invoke).toHaveBeenCalledWith("end_transaction", { sessionId: tab.id, commit: true })
     expect(invoke).toHaveBeenCalledWith("fetch_schema", expect.anything())
@@ -234,6 +234,72 @@ describe("console tabs", () => {
     expect(invoke).toHaveBeenCalledWith("cancel_query", { sessionId: tab.id })
     running.resolve(result("done"))
     await execution
+  })
+
+  it("logs commands in the tab's output and follows what the transaction does to their changes", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const output = () => tab.output.entries.value
+    const last = () => output()[output().length - 1]
+    const fates = () => output().filter((entry) => entry.fate).map((entry) => [entry.command, entry.fate])
+    const ran = (row_count: number, transaction: TxStatus, notices: unknown[] = []) =>
+      ({ columns: [], rows: [], row_count, elapsed_ms: 1, transaction, notices })
+
+    invoke.mockResolvedValueOnce({ columns: ["a"], rows: [["x"], ["y"]], row_count: 900, elapsed_ms: 3, transaction: "idle", notices: [] })
+    await store.executeQuery(tab, "SELECT a FROM t")
+    invoke.mockResolvedValueOnce({ transaction: "active", notices: [] })
+    await store.beginTransaction(tab)
+    const notice = { severity: "NOTICE", message: "hi", detail: null, hint: null }
+    invoke.mockResolvedValueOnce(ran(42, "active", [notice]))
+    await store.executeQuery(tab, "UPDATE t SET a = 1")
+    expect(output()[0]).toMatchObject({ kind: "target", text: "Dev / app" })
+    expect(output().slice(1).map((e) => [e.command, e.rowCount, e.shownRows, e.fate])).toEqual([
+      ["SELECT", 900, 2, undefined],
+      ["BEGIN", undefined, undefined, undefined],
+      ["UPDATE", 42, undefined, "uncommitted"],
+    ])
+    expect(last().notices).toEqual([notice])
+
+    // An error aborts the transaction, and a COMMIT of a failed block rolls it back
+    invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "failed", notices: [] })
+    await store.executeQuery(tab, "SELECT 1/0")
+    expect(fates()).toEqual([["UPDATE", "aborted"]])
+    expect(last().kind).toBe("event")
+    invoke.mockResolvedValueOnce(ran(0, "idle"))
+    await store.executeQuery(tab, "COMMIT")
+    expect(fates()).toEqual([["UPDATE", "rolled back"]])
+
+    invoke.mockResolvedValueOnce(ran(0, "active")).mockResolvedValueOnce(ran(3, "active"))
+    await store.executeQuery(tab, "BEGIN")
+    await store.executeQuery(tab, "DELETE FROM t WHERE a = 1")
+    invoke.mockResolvedValueOnce({ transaction: "idle", notices: [] }).mockResolvedValueOnce({ tables: [], search_path: [] })
+    await store.endTransaction(tab, true)
+    expect(fates()).toEqual([["UPDATE", "rolled back"], ["DELETE", "committed"]])
+
+    // Outside a transaction a change commits on its own and needs no mark
+    invoke.mockResolvedValueOnce(ran(5, "idle"))
+    await store.executeQuery(tab, "INSERT INTO t SELECT 1")
+    expect(last()).toMatchObject({ command: "INSERT", rowCount: 5 })
+    expect(last().fate).toBeUndefined()
+
+    invoke.mockRejectedValueOnce({ detail: "canceling statement due to user request", hint: null, code: "57014", transaction: "idle", notices: [] })
+    await store.executeQuery(tab, "SELECT pg_sleep(10)")
+    expect(last().error?.code).toBe("57014")
+
+    // Switching targets closes the session, rolling back its open transaction
+    invoke.mockResolvedValueOnce(ran(0, "active")).mockResolvedValueOnce(ran(1, "active"))
+    await store.executeQuery(tab, "BEGIN")
+    await store.executeQuery(tab, "INSERT INTO t VALUES (1)")
+    store.setTabConnection(tab, "b", true)
+    expect(fates().pop()).toEqual(["INSERT", "rolled back"])
+    invoke.mockResolvedValueOnce(ran(1, "idle"))
+    await store.executeQuery(tab, "SELECT 1")
+    expect(output().filter((entry) => entry.kind === "target").map((entry) => entry.text)).toEqual(["Dev / app", "Prod / app"])
+
+    tab.output.clear()
+    expect(output()).toEqual([])
+    await store.flushWorkspace()
   })
 
   it("numbers tabs once so names never shift when other tabs close", async () => {

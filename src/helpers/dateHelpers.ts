@@ -25,3 +25,8 @@ export function formatDateTime(timestamp: number) {
 
   return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`
 }
+
+export function formatTime(timestamp: number) {
+  const date = new Date(timestamp)
+  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":")
+}
