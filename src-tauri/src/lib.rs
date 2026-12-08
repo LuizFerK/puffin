@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -508,7 +508,29 @@ fn tls_connector() -> Result<MakeTlsConnector, PgError> {
     Ok(MakeTlsConnector::new(connector))
 }
 
+// Bounds the whole handshake; tokio-postgres's connect_timeout only covers the TCP connect, per address
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
 async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
+    connect_within(connection, CONNECT_TIMEOUT).await
+}
+
+async fn connect_within(
+    connection: ConnectionParams,
+    timeout: Duration,
+) -> Result<tokio_postgres::Client, PgError> {
+    let target = format!("{}:{}", connection.host, connection.port);
+    tokio::time::timeout(timeout, establish(connection))
+        .await
+        .unwrap_or_else(|_| {
+            Err(PgError {
+                detail: format!("Timed out connecting to {target} after {timeout:?}"),
+                hint: Some("Check that the server is running and reachable from this machine.".into()),
+            })
+        })
+}
+
+async fn establish(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
     // Built field by field so empty passwords and values with spaces need no escaping
     let mut config = tokio_postgres::Config::new();
     config
@@ -1019,6 +1041,23 @@ mod tests {
             data_type: data_type.into(),
             value: value.map(String::from),
         }
+    }
+
+    // The listener completes the TCP handshake but never answers the startup message
+    #[tokio::test]
+    async fn connecting_times_out_when_the_server_never_answers() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connection = ConnectionParams {
+            host: "127.0.0.1".into(),
+            port,
+            database: "postgres".into(),
+            username: "postgres".into(),
+            password: None,
+            ssl: false,
+        };
+        let error = connect_within(connection, Duration::from_millis(200)).await.err().unwrap();
+        assert_eq!(error.detail, format!("Timed out connecting to 127.0.0.1:{port} after 200ms"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::{
 
 use serde::Serialize;
 use tauri::State;
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, Notify};
 use tokio_postgres::{error::SqlState, CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::{
@@ -37,6 +37,8 @@ struct Slot {
     session: AsyncMutex<Option<Session>>,
     // Outside the session lock, which a running query holds
     cancel: Mutex<Option<(CancelToken, bool)>>,
+    // A connection still being opened has no server process to signal, so cancelling drops it
+    abort_connect: Notify,
 }
 
 #[derive(Default)]
@@ -100,9 +102,15 @@ async fn open<'a>(
         }
     }
     if guard.is_none() {
-        let client = connect(params.clone())
-            .await
-            .map_err(|e| SessionError::new(e, TxStatus::Idle))?;
+        // Created before the stale token is cleared, so a cancel that finds no token still lands here
+        let aborted = slot.abort_connect.notified();
+        *slot.cancel.lock().unwrap() = None;
+        let client = tokio::select! {
+            client = connect(params.clone()) => client.map_err(|e| SessionError::new(e, TxStatus::Idle))?,
+            () = aborted => {
+                return Err(SessionError::new(PgError::new("Connecting was cancelled"), TxStatus::Idle))
+            }
+        };
         *slot.cancel.lock().unwrap() = Some((client.cancel_token(), params.ssl));
         *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle });
     }
@@ -292,6 +300,8 @@ pub(crate) async fn cancel_query(sessions: State<'_, Sessions>, session_id: Stri
 }
 
 async fn cancel(slot: &Slot) -> Result<(), PgError> {
+    // Only reaches a connection attempt in progress; it stores no permit for later ones
+    slot.abort_connect.notify_waiters();
     let token = slot.cancel.lock().unwrap().clone();
     let Some((token, ssl)) = token else {
         return Ok(());
@@ -352,6 +362,29 @@ mod tests {
             key: vec![ColumnValue { column: "id".into(), data_type: "integer".into(), value: Some("1".into()) }],
             set: vec![ColumnValue { column: "v".into(), data_type: "text".into(), value: Some(value.into()) }],
         }
+    }
+
+    // Needs no server: the listener completes the TCP handshake but never answers the startup message
+    #[tokio::test]
+    async fn cancelling_drops_a_pending_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = ConnectionParams {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            database: "postgres".into(),
+            username: "postgres".into(),
+            password: None,
+            ssl: false,
+        };
+        let tab = Slot::default();
+        let (connected, cancelled) = tokio::join!(execute(&tab, &p, "SELECT 1"), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel(&tab).await
+        });
+        assert!(cancelled.is_ok());
+        let error = connected.err().unwrap();
+        assert_eq!(error.error.detail, "Connecting was cancelled");
+        assert_eq!(error.transaction, TxStatus::Idle);
     }
 
     #[tokio::test]
