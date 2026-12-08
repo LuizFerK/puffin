@@ -566,6 +566,22 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
         .await
         .map_err(|e| format_pg_error(&e))?;
 
+    // Commands without a result set report the rows they touched only in their command tag
+    if statement.columns().is_empty() {
+        let affected = client
+            .execute(&statement, &[])
+            .await
+            .map_err(|e| format_pg_error(&e))?;
+        return Ok(QueryResult {
+            columns: vec![],
+            column_meta: vec![],
+            tables: vec![],
+            rows: vec![],
+            row_count: affected as usize,
+            elapsed_ms: start.elapsed().as_millis(),
+        });
+    }
+
     let mut table_oids: Vec<u32> = statement
         .columns()
         .iter()
@@ -589,7 +605,9 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
         .map(|c| c.name().to_string())
         .collect();
 
-    let rows = &rows[..rows.len().min(MAX_ROWS)];
+    // The full count, so the UI can tell when only the first MAX_ROWS are shown
+    let row_count = rows.len();
+    let rows = &rows[..row_count.min(MAX_ROWS)];
     let (column_meta, tables) = describe_result(statement.columns(), &catalog, &catalog_tables, rows);
 
     Ok(QueryResult {
@@ -597,7 +615,7 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
         column_meta,
         tables,
         rows: rows.iter().map(row_to_json).collect(),
-        row_count: rows.len(),
+        row_count,
         elapsed_ms,
     })
 }

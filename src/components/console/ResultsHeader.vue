@@ -44,7 +44,14 @@ defineProps<{
         <div i-lucide-check-circle text-xs></div>
         Success
       </div>
-      <div flex items-center gap-1.5>
+      <div
+        v-if="results.rows.length < results.row_count" flex items-center gap-1.5 text-amber-400
+        :title="`Only the first ${results.rows.length} rows are shown`"
+      >
+        <div i-lucide-align-justify text-xs></div>
+        {{ results.rows.length }} of {{ results.row_count }} rows
+      </div>
+      <div v-else flex items-center gap-1.5>
         <div i-lucide-align-justify text-xs></div>
         {{ results.row_count }} rows
       </div>

@@ -397,7 +397,8 @@ mod tests {
         assert_eq!(status(&tab, &p, "INSERT INTO puffin_tx VALUES (1, 'a')").await, TxStatus::Idle);
 
         assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
-        assert_eq!(status(&tab, &p, "UPDATE puffin_tx SET v = 'b'").await, TxStatus::Active);
+        let updated = execute(&tab, &p, "UPDATE puffin_tx SET v = 'b'").await.ok().unwrap();
+        assert_eq!((updated.result.row_count, updated.transaction), (1, TxStatus::Active));
         assert_eq!(value(&tab, &p).await, json!("b"));
         assert_eq!(value(&other, &p).await, json!("a"));
 
