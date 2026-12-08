@@ -255,6 +255,28 @@ describe("console tabs", () => {
     await execution
   })
 
+  it("tracks the status of the tab's last run", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const pending = deferred<unknown>()
+    invoke.mockReturnValueOnce(pending.promise)
+    const running = store.executeQuery(tab, "SELECT 1")
+    expect(tab.lastRun.value).toMatchObject({ sql: "SELECT 1", status: "running" })
+    const id = tab.lastRun.value!.id
+    pending.resolve({ columns: ["a"], rows: [["1"]], row_count: 1, elapsed_ms: 1, transaction: "idle", notices: [] })
+    await running
+    expect(tab.lastRun.value).toEqual({ id, sql: "SELECT 1", status: "succeeded" })
+
+    invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "idle", notices: [] })
+    await store.executeQuery(tab, "SELECT 1/0")
+    expect(tab.lastRun.value).toMatchObject({ sql: "SELECT 1/0", status: "failed", error: "division by zero" })
+    expect(tab.lastRun.value!.id).toBeGreaterThan(id)
+    invoke.mockRejectedValueOnce({ detail: "canceling statement", hint: null, code: "57014", transaction: "idle", notices: [] })
+    await store.executeQuery(tab, "SELECT pg_sleep(10)")
+    expect(tab.lastRun.value?.status).toBe("cancelled")
+  })
+
   it("logs commands in the tab's output and follows what the transaction does to their changes", async () => {
     const store = await importStore()
     await store.loadWorkspace()

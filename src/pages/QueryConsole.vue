@@ -410,7 +410,7 @@ function connectionName(tab: ConsoleTab) {
         ref="editorRef"
         :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
         :schema="activeTab.schema.value" :height="editorHeight"
-        :ex-commands="exCommands"
+        :ex-commands="exCommands" :run="activeTab.lastRun.value"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />

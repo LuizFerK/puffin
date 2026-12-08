@@ -96,6 +96,16 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     return getSegmentAtCursor()?.text ?? null
   }
 
+  /** The statement with exactly this text, preferring the one under the cursor when the text repeats. */
+  function findSegment(text: string): QuerySegment | null {
+    const atCursor = getSegmentAtCursor()
+    if (atCursor?.text === text) return atCursor
+    const model = editor.getModel()
+    const position = editor.getPosition()
+    if (!model || !position) return null
+    return getSegments(model.getOffsetAt(position)).find((seg) => seg.text === text) ?? null
+  }
+
   // ── Active query highlight ──────────────────────────────────────────
 
   function debouncedHighlight() {
@@ -143,5 +153,5 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     decorationCollection.clear()
   }
 
-  return { getQueryAtCursor, getSegmentAtCursor, dispose }
+  return { getQueryAtCursor, getSegmentAtCursor, findSegment, dispose }
 }

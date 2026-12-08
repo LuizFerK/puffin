@@ -4,9 +4,9 @@ import { useConnectionStore } from "./connectionStore"
 import { useQueryStore } from "./queryStore"
 import { connectionLabel, toConnectionParams, type ConnectionParams } from "../helpers/connectionHelpers"
 import { useResultEdits } from "../composables/useResultEdits"
-import { useConsoleOutput, type NewOutputEntry } from "../composables/useConsoleOutput"
+import { isCancelled, useConsoleOutput, type NewOutputEntry } from "../composables/useConsoleOutput"
 import { changesSchema, statementCommand } from "../sql/completion"
-import type { Connection, DatabaseSchema, PgError, QueryResult, Settled, TxStatus } from "../types"
+import type { Connection, DatabaseSchema, PgError, QueryResult, QueryRun, Settled, TxStatus } from "../types"
 
 interface Draft {
   id: string
@@ -113,6 +113,8 @@ const CHANGES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CRE
 const COUNTED = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "FETCH", "MOVE", "COPY"])
 const COMMITS = new Set(["COMMIT", "END"])
 
+let nextRunId = 0
+
 function createTab(draft: Draft) {
   const scope = effectScope(true)
   return scope.run(() => {
@@ -130,6 +132,7 @@ function createTab(draft: Draft) {
     const results = shallowRef<QueryResult | null>(null)
     const queryError = ref<PgError | null>(null)
     const isExecuting = ref(false)
+    const lastRun = shallowRef<QueryRun | null>(null)
     const transaction = ref<TxStatus>("idle")
     // Kept apart from isExecuting so begin, commit and rollback leave the results on screen
     const isChangingTransaction = ref(false)
@@ -178,7 +181,7 @@ function createTab(draft: Draft) {
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
-      results, queryError, isExecuting, isChangingTransaction, transaction, edits, isBusy, clearResult,
+      results, queryError, isExecuting, lastRun, isChangingTransaction, transaction, edits, isBusy, clearResult,
       output, resultView, record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
@@ -445,6 +448,8 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
   tab.isExecuting.value = true
   tab.clearResult()
   const command = statementCommand(query)
+  const run = { id: ++nextRunId, sql: query }
+  tab.lastRun.value = { ...run, status: "running" }
   try {
     // Capture the originating connection before any asynchronous work.
     const entry = {
@@ -454,6 +459,7 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
     const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
       "execute_query", { sessionId: tab.id, connection: params, sql: query },
     )
+    tab.lastRun.value = { ...run, status: "succeeded" }
     if (tab.params.value === params) {
       tab.results.value = result
       tab.record({
@@ -466,8 +472,9 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
       if (changesSchema(query) && transaction === "idle") refreshSchema(connection, params)
     }
   } catch (e) {
+    const error = toPgError(e)
+    tab.lastRun.value = { ...run, status: isCancelled(error) ? "cancelled" : "failed", error: error.detail }
     if (tab.params.value === params) {
-      const error = toPgError(e)
       tab.queryError.value = error
       const { transaction, notices } = (e ?? {}) as SessionError
       tab.record({ kind: "command", text: query, sql: query, command, error, notices }, transaction)

@@ -10,6 +10,14 @@ export interface Connection {
   ssl: boolean
 }
 
+// The last query a console tab ran, which the editor marks next to the statement
+export interface QueryRun {
+  id: number
+  sql: string
+  status: "running" | "succeeded" | "failed" | "cancelled"
+  error?: string
+}
+
 export interface SavedQuery {
   id: number
   name: string
