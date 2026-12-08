@@ -18,7 +18,7 @@ onMounted(() => loadQueries())
 const activeQueryId = ref<number | null>(null)
 
 async function copyQuery(query: SavedQuery) {
-  await openQueryInConsole(query.code, query.connectionName, query.database)
+  await openQueryInConsole(query.code, query.connectionName, query.database, query.id)
   router.push("/")
 }
 

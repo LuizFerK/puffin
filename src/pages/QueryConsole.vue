@@ -15,7 +15,7 @@ import { destructiveStatement } from "../sql/completion"
 
 const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
-  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText,
+  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText, setTabSavedQuery,
   resolveConnectTarget,
   executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
 } = useConsoleStore()
@@ -26,7 +26,7 @@ const connectionOptions = computed(() => [
     ([group, entries]) => entries.map(conn => ({ value: conn.id, label: conn.name, group, color: colorOf(conn) })),
   ),
 ])
-const { addQuery, formatQuery } = useQueryStore()
+const { savedQueries, loadQueries, addQuery, updateQuery, formatQuery } = useQueryStore()
 const tabIds = computed(() => tabs.value.map((tab) => tab.id))
 
 const databaseOptions = computed(() => {
@@ -198,19 +198,48 @@ watch([activeTab, () => activeTab.value?.queryText.value], () => { formatError.v
 
 const tabToSave = shallowRef<ConsoleTab | null>(null)
 const saveName = ref("")
+// The Collection entry to overwrite, or "new" to add one
+const saveTarget = ref<number | "new">("new")
 const collectionError = ref("")
 
-async function saveToCollection() {
+const saveTargetOptions = computed(() => [
+  { value: "new", label: "New query" },
+  ...savedQueries.value.map((query) => ({ value: query.id, label: query.name, group: "Overwrite a saved query:" })),
+])
+const overwritten = computed(() => savedQueries.value.find((query) => query.id === saveTarget.value))
+
+async function openSaveModal(tab: ConsoleTab) {
+  collectionError.value = ""
+  await loadQueries()
+  // The tab's entry may have been deleted since it was opened or saved
+  const linked = savedQueries.value.find((query) => query.id === tab.savedQueryId.value)
+  saveTarget.value = linked?.id ?? "new"
+  saveName.value = linked?.name ?? ""
+  tabToSave.value = tab
+}
+
+function selectSaveTarget(value: string | number) {
+  saveTarget.value = value === "new" ? "new" : Number(value)
+  if (overwritten.value) saveName.value = overwritten.value.name
+}
+
+async function saveToCollection(asNew = false) {
   const tab = tabToSave.value
   const name = saveName.value.trim()
   if (!tab || !name) return
   const conn = tab.connection.value
+  const query = {
+    name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
+    date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
+  }
   collectionError.value = ""
   try {
-    await addQuery({
-      name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
-      date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
-    })
+    const target = asNew ? undefined : overwritten.value?.id
+    if (target === undefined) setTabSavedQuery(tab, await addQuery(query))
+    else {
+      await updateQuery(target, query)
+      setTabSavedQuery(tab, target)
+    }
     tabToSave.value = null
     saveName.value = ""
   } catch (error) {
@@ -372,7 +401,7 @@ function connectionName(tab: ConsoleTab) {
         </div>
         <div flex items-center text-gray-400>
           <Button icon="i-lucide-pencil-ruler" variant="secondary" title="Format SQL" @click="onFormatQuery(activeTab.id)" />
-          <Button icon="i-lucide-bookmark" variant="secondary" title="Save to Collection" @click="tabToSave = activeTab" />
+          <Button icon="i-lucide-bookmark" variant="secondary" title="Save to Collection" @click="activeTab && openSaveModal(activeTab)" />
         </div>
       </div>
 
@@ -413,18 +442,32 @@ function connectionName(tab: ConsoleTab) {
     </Modal>
 
     <Modal :open="Boolean(tabToSave)" title="Save to Collection" @close="tabToSave = null">
-      <label flex flex-col gap-2 text-sm text-gray-400>
-        Query Name
-        <input
-          v-model="saveName" type="text" placeholder="e.g. All users"
-          bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
-          @keyup.enter="saveToCollection"
-        />
-      </label>
+      <div flex flex-col gap-4 text-sm text-gray-400>
+        <div flex flex-col gap-2>
+          Save As
+          <Select
+            :model-value="saveTarget" :options="saveTargetOptions" aria-label="Save as"
+            @update:model-value="selectSaveTarget"
+          />
+        </div>
+        <label flex flex-col gap-2>
+          Query Name
+          <input
+            v-model="saveName" type="text" placeholder="e.g. All users"
+            bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
+            @keyup.enter="saveToCollection()"
+          />
+        </label>
+        <p v-if="overwritten" text-xs text-gray-500>
+          Replaces the saved SQL, connection and database of
+          <span font-semibold text-gray-300>{{ overwritten.name }}</span>.
+        </p>
+      </div>
       <p v-if="collectionError" text-red-400 text-sm mt-2>{{ collectionError }}</p>
       <template #footer>
         <Button variant="secondary" @click="tabToSave = null">Cancel</Button>
-        <Button variant="primary" @click="saveToCollection">Save</Button>
+        <Button v-if="overwritten" variant="secondary" @click="saveToCollection(true)">Save as New</Button>
+        <Button variant="primary" @click="saveToCollection()">{{ overwritten ? "Overwrite" : "Save" }}</Button>
       </template>
     </Modal>
   </div>

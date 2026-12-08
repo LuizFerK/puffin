@@ -140,6 +140,25 @@ describe("console tabs", () => {
     expect(store.activeTab.value?.database.value).toBeNull()
   })
 
+  it("remembers the Collection entry a tab saves to, across closing and reloading it", async () => {
+    const store = await importStore()
+    await store.openQueryInConsole("SELECT 1", "Dev", undefined, 7)
+    const tab = store.activeTab.value!
+    expect(tab.savedQueryId.value).toBe(7)
+    store.setTabSavedQuery(tab, 9)
+    store.closeTab(tab)
+    await store.flushWorkspace()
+    expect(disk).toMatchObject({ closed: [{ savedQueryId: 9 }] })
+
+    vi.resetModules()
+    const reopened = await importStore()
+    await reopened.loadWorkspace()
+    reopened.restoreTab(reopened.closedTabs.value[0].id)
+    expect(reopened.activeTab.value?.savedQueryId.value).toBe(9)
+    // Older drafts and History entries are not linked to any
+    expect(reopened.tabs.value[0].savedQueryId.value).toBeNull()
+  })
+
   it("resolves vim :connect targets from the most specific reading", async () => {
     connections.value = [{ ...source, group: "Team" }, target, { ...target, id: "c", name: "Prod Replica" }]
     const store = await importStore()
@@ -327,6 +346,7 @@ describe("console tabs", () => {
     await store.loadWorkspace()
     expect(store.tabs.value.map((tab) => tab.number)).toEqual([6, 5])
     expect(store.closedTabs.value[0].number).toBe(7)
+    expect(store.closedTabs.value[0].savedQueryId).toBeNull()
   })
 
   it("keeps only the most recent closed tabs and can clear them", async () => {

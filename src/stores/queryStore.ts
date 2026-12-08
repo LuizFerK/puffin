@@ -8,6 +8,8 @@ const STORE_FILE = "queries.json"
 
 const savedQueries = ref<SavedQuery[]>([])
 const historyQueries = ref<HistoryQuery[]>([])
+// Saved query ids are never reused: a console tab keeps the id of the entry it saves to, even once it is deleted
+let lastSavedId = 0
 const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
@@ -17,14 +19,10 @@ async function persist() {
   const s = await getStore()
   await s.set("savedQueries", savedQueries.value)
   await s.set("historyQueries", historyQueries.value)
+  await s.set("lastSavedQueryId", lastSavedId)
 }
 
 // --- Public API ---
-
-const nextId = computed(() => {
-  const maxId = savedQueries.value.reduce((max, q) => Math.max(max, q.id), 0)
-  return maxId + 1
-})
 
 let loading: Promise<void> | undefined
 
@@ -41,6 +39,10 @@ async function readQueries() {
     savedQueries.value = rawQueries
   }
 
+  // Files written before the counter existed start it after their highest id
+  const rawLastId = await s.get<number>("lastSavedQueryId")
+  lastSavedId = Math.max(Number.isInteger(rawLastId) ? rawLastId! : 0, ...savedQueries.value.map((q) => q.id))
+
   const rawHistory = await s.get<HistoryQuery[]>("historyQueries")
   if (rawHistory) {
     historyQueries.value = rawHistory
@@ -51,7 +53,17 @@ async function readQueries() {
 
 async function addQuery(query: Omit<SavedQuery, "id">) {
   await loadQueries()
-  savedQueries.value.push({ id: nextId.value, ...query })
+  const id = ++lastSavedId
+  savedQueries.value.push({ id, ...query })
+  await persist()
+  return id
+}
+
+// Replaces everything but the id, so whatever points at the entry keeps pointing at it
+async function updateQuery(id: number, query: Omit<SavedQuery, "id">) {
+  await loadQueries()
+  if (!savedQueries.value.some((q) => q.id === id)) throw new Error("The saved query no longer exists")
+  savedQueries.value = savedQueries.value.map((q) => (q.id === id ? { id, ...query } : q))
   await persist()
 }
 
@@ -124,6 +136,7 @@ export function useQueryStore() {
     loaded,
     loadQueries,
     addQuery,
+    updateQuery,
     removeQuery,
     addHistoryQuery,
     removeHistoryQuery,

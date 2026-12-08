@@ -16,6 +16,8 @@ interface Draft {
   connectionId: string | null
   // Another database on the connection's server; null means the connection's own
   database: string | null
+  // The Collection entry the tab was opened from or last saved to, which saving offers to update
+  savedQueryId: number | null
 }
 
 interface Workspace {
@@ -36,7 +38,8 @@ function parseWorkspace(value: unknown): Workspace {
         typeof draft.queryText !== "string" ||
         (draft.number !== undefined && !(Number.isInteger(draft.number) && draft.number > 0)) ||
         (draft.connectionId !== null && typeof draft.connectionId !== "string") ||
-        (draft.database != null && typeof draft.database !== "string")) throw invalid()
+        (draft.database != null && typeof draft.database !== "string") ||
+        (draft.savedQueryId != null && !Number.isInteger(draft.savedQueryId))) throw invalid()
     ids.add(draft.id)
   }
   if (!open.some((draft) => draft.id === activeTabId)) throw invalid()
@@ -45,6 +48,7 @@ function parseWorkspace(value: unknown): Workspace {
   for (const draft of [...open, ...closed]) {
     draft.number ??= ++next
     draft.database ??= null
+    draft.savedQueryId ??= null
   }
   return { version, activeTabId: activeTabId!, open, closed }
 }
@@ -115,6 +119,7 @@ function createTab(draft: Draft) {
     const queryText = ref(draft.queryText)
     const connectionId = ref(draft.connectionId)
     const database = ref(draft.database)
+    const savedQueryId = ref(draft.savedQueryId)
     const connection = computed(() => connections.value.find((conn) => conn.id === connectionId.value) ?? null)
     // What every query, edit and catalog request of this tab runs against
     const params = computed<ConnectionParams | null>(() => connection.value && {
@@ -172,13 +177,13 @@ function createTab(draft: Draft) {
     }, { flush: "sync" })
 
     return {
-      id: draft.id, number: draft.number, queryText, connectionId, database, connection, params, schema, databases,
+      id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
       results, queryError, isExecuting, isChangingTransaction, transaction, edits, isBusy, clearResult,
       output, resultView, record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
         id: draft.id, number: draft.number, queryText: queryText.value,
-        connectionId: connectionId.value, database: database.value,
+        connectionId: connectionId.value, database: database.value, savedQueryId: savedQueryId.value,
       }),
     }
   })!
@@ -234,9 +239,11 @@ function scheduleSave() {
   saveTimer = setTimeout(() => { void flushWorkspace() }, 500)
 }
 
-function newDraft(queryText = "", connectionId: string | null = null, database: string | null = null): Draft {
+function newDraft(
+  queryText = "", connectionId: string | null = null, database: string | null = null, savedQueryId: number | null = null,
+): Draft {
   const used = [...tabs.value, ...closedTabs.value].map((draft) => draft.number)
-  return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId, database }
+  return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId, database, savedQueryId }
 }
 
 function loadWorkspace() {
@@ -268,8 +275,11 @@ function selectTab(id: string) {
   scheduleSave()
 }
 
-function openTab(queryText = "", connectionId = activeConnection.value?.id ?? null, database: string | null = null) {
-  const tab = createTab(newDraft(queryText, connectionId, database))
+function openTab(
+  queryText = "", connectionId = activeConnection.value?.id ?? null, database: string | null = null,
+  savedQueryId: number | null = null,
+) {
+  const tab = createTab(newDraft(queryText, connectionId, database, savedQueryId))
   tabs.value = [...tabs.value, tab]
   activeTabId.value = tab.id
   scheduleSave()
@@ -285,12 +295,12 @@ function findConnectionId(name: string) {
   return null
 }
 
-async function openQueryInConsole(queryText: string, connectionName: string, database?: string) {
+async function openQueryInConsole(queryText: string, connectionName: string, database?: string, savedQueryId?: number) {
   await loadWorkspace()
   if (loadError.value) return false
   const connectionId = findConnectionId(connectionName)
   const conn = connections.value.find((entry) => entry.id === connectionId)
-  openTab(queryText, connectionId, conn && database && database !== conn.database ? database : null)
+  openTab(queryText, connectionId, conn && database && database !== conn.database ? database : null, savedQueryId ?? null)
   await flushWorkspace()
   return true // On a failed save the draft remains open in memory and the Console shows the error.
 }
@@ -337,6 +347,12 @@ function setQueryText(id: string, queryText: string) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab || tab.queryText.value === queryText) return
   tab.queryText.value = queryText
+  scheduleSave()
+}
+
+function setTabSavedQuery(tab: Tab, id: number | null) {
+  if (!tabs.value.includes(tab) || tab.savedQueryId.value === id) return
+  tab.savedQueryId.value = id
   scheduleSave()
 }
 
@@ -508,7 +524,7 @@ export type ConsoleTab = Tab
 export function useConsoleStore() {
   return {
     tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, hasUnsavedDrafts, flushWorkspace,
-    selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabConnection,
+    selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabSavedQuery, setTabConnection,
     setTabDatabase, resolveConnectTarget, executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits,
     hasOpenTransaction, hasOpenTransactions,
   }
