@@ -14,7 +14,8 @@ export interface Connection {
 export interface QueryRun {
   id: number
   sql: string
-  status: "running" | "succeeded" | "failed" | "cancelled"
+  // pending: queued behind the run's earlier statements; skipped: the run stopped before reaching it
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "skipped"
   error?: string
 }
 

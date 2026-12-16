@@ -262,19 +262,66 @@ describe("console tabs", () => {
     const pending = deferred<unknown>()
     invoke.mockReturnValueOnce(pending.promise)
     const running = store.executeQuery(tab, "SELECT 1")
-    expect(tab.lastRun.value).toMatchObject({ sql: "SELECT 1", status: "running" })
-    const id = tab.lastRun.value!.id
+    expect(tab.lastRuns.value).toMatchObject([{ sql: "SELECT 1", status: "running" }])
+    const id = tab.lastRuns.value[0].id
     pending.resolve({ columns: ["a"], rows: [["1"]], row_count: 1, elapsed_ms: 1, transaction: "idle", notices: [] })
     await running
-    expect(tab.lastRun.value).toEqual({ id, sql: "SELECT 1", status: "succeeded" })
+    expect(tab.lastRuns.value).toEqual([{ id, sql: "SELECT 1", status: "succeeded" }])
 
     invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "idle", notices: [] })
     await store.executeQuery(tab, "SELECT 1/0")
-    expect(tab.lastRun.value).toMatchObject({ sql: "SELECT 1/0", status: "failed", error: "division by zero" })
-    expect(tab.lastRun.value!.id).toBeGreaterThan(id)
+    expect(tab.lastRuns.value).toMatchObject([{ sql: "SELECT 1/0", status: "failed", error: "division by zero" }])
+    expect(tab.lastRuns.value[0].id).toBeGreaterThan(id)
     invoke.mockRejectedValueOnce({ detail: "canceling statement", hint: null, code: "57014", transaction: "idle", notices: [] })
     await store.executeQuery(tab, "SELECT pg_sleep(10)")
-    expect(tab.lastRun.value?.status).toBe("cancelled")
+    expect(tab.lastRuns.value[0].status).toBe("cancelled")
+  })
+
+  it("runs several statements in order and stops at the first that fails", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const ran = () => invoke.mock.calls.filter(([command]) => command === "execute_query").map(([, params]) => params.sql)
+    invoke.mockResolvedValueOnce(result("one")).mockResolvedValueOnce(result("two"))
+    await store.executeQuery(tab, ["SELECT 1", "  ", "SELECT 2"])
+    expect(ran()).toEqual(["SELECT 1", "SELECT 2"])
+    expect(tab.results.value?.rows).toEqual([["two"]])
+    expect(tab.lastRuns.value.map((run) => [run.sql, run.status]))
+      .toEqual([["SELECT 1", "succeeded"], ["SELECT 2", "succeeded"]])
+    expect(tab.isExecuting.value).toBe(false)
+
+    invoke.mockClear()
+    invoke.mockResolvedValueOnce(result("a"))
+      .mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "idle", notices: [] })
+    await store.executeQuery(tab, ["SELECT 'a'", "SELECT 1/0", "SELECT 'never'"])
+    expect(ran()).toEqual(["SELECT 'a'", "SELECT 1/0"])
+    expect(tab.queryError.value?.detail).toBe("division by zero")
+    expect(tab.lastRuns.value.map((run) => [run.sql, run.status]))
+      .toEqual([["SELECT 'a'", "succeeded"], ["SELECT 1/0", "failed"], ["SELECT 'never'", "skipped"]])
+  })
+
+  it("stays busy between statements and stops the rest once cancelled", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const first = deferred<unknown>()
+    invoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined)
+    const execution = store.executeQuery(tab, ["SELECT 1", "SELECT 2"])
+    expect(tab.lastRuns.value.map((run) => run.status)).toEqual(["running", "pending"])
+    // Another run can't start in the middle of the batch
+    await store.executeQuery(tab, "SELECT 'other'")
+    store.cancelQuery(tab)
+    // The cancel reached the server after the statement finished: the next one still doesn't start
+    first.resolve(result("one"))
+    await execution
+    const ran = invoke.mock.calls.filter(([command]) => command === "execute_query").map(([, params]) => params.sql)
+    expect(ran).toEqual(["SELECT 1"])
+    expect(tab.lastRuns.value.map((run) => run.status)).toEqual(["succeeded", "skipped"])
+    expect(tab.isBusy.value).toBe(false)
+
+    invoke.mockResolvedValueOnce(result("again"))
+    await store.executeQuery(tab, ["SELECT 3"])
+    expect(tab.results.value?.rows).toEqual([["again"]])
   })
 
   it("logs commands in the tab's output and follows what the transaction does to their changes", async () => {

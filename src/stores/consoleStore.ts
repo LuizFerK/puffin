@@ -132,7 +132,8 @@ function createTab(draft: Draft) {
     const results = shallowRef<QueryResult | null>(null)
     const queryError = ref<PgError | null>(null)
     const isExecuting = ref(false)
-    const lastRun = shallowRef<QueryRun | null>(null)
+    // Every statement of the tab's last run, in order
+    const lastRuns = shallowRef<QueryRun[]>([])
     const transaction = ref<TxStatus>("idle")
     // Kept apart from isExecuting so begin, commit and rollback leave the results on screen
     const isChangingTransaction = ref(false)
@@ -181,7 +182,7 @@ function createTab(draft: Draft) {
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
-      results, queryError, isExecuting, lastRun, isChangingTransaction, transaction, edits, isBusy, clearResult,
+      results, queryError, isExecuting, lastRuns, isChangingTransaction, transaction, edits, isBusy, clearResult,
       output, resultView, record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
@@ -435,9 +436,14 @@ function loadCatalog(tab: Tab) {
   void databaseLists.fetch(conn.id, conn.id, toConnectionParams(conn))
 }
 
-async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
-  const query = sql || tab.queryText.value.trim()
-  if (!tabs.value.includes(tab) || !query || tab.isBusy.value ||
+// Tabs whose running statements were cancelled, so their remaining statements don't start
+const stopping = new WeakSet<Tab>()
+
+// Runs the statements one after another in the tab's session, stopping at the first that fails or is cancelled.
+// Without `sql` it runs the whole editor text.
+async function executeQuery(tab: Tab, sql?: string | string[], discardPending = false) {
+  const queries = Array.isArray(sql) ? sql.filter((query) => query.trim()) : [sql || tab.queryText.value.trim()]
+  if (!tabs.value.includes(tab) || !queries[0] || tab.isBusy.value ||
       (hasCellEdits(tab) && !discardPending)) return
   const connection = tab.connection.value
   const params = tab.params.value
@@ -446,10 +452,36 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
     return
   }
   tab.isExecuting.value = true
+  stopping.delete(tab)
+  const runs = queries.map((sql): QueryRun => ({ id: ++nextRunId, sql, status: "pending" }))
+  tab.lastRuns.value = runs
+  try {
+    for (const run of runs) {
+      const succeeded = await runStatement(tab, run, connection, params)
+      // A cancel that arrives after its statement finished still stops the next one
+      if (!succeeded || stopping.has(tab) || tab.params.value !== params || !tabs.value.includes(tab)) break
+    }
+  } finally {
+    updateRuns(tab, (run) => run.status === "pending" ? { ...run, status: "skipped" } : run)
+    stopping.delete(tab)
+    tab.isExecuting.value = false
+  }
+}
+
+function updateRuns(tab: Tab, update: (run: QueryRun) => QueryRun) {
+  tab.lastRuns.value = tab.lastRuns.value.map(update)
+}
+
+function setRunStatus(tab: Tab, { id, sql }: QueryRun, status: QueryRun["status"], error?: string) {
+  updateRuns(tab, (run) => run.id === id ? { id, sql, status, ...(error === undefined ? {} : { error }) } : run)
+}
+
+// Runs one statement and shows its outcome; true when it succeeded
+async function runStatement(tab: Tab, run: QueryRun, connection: Connection, params: ConnectionParams) {
   tab.clearResult()
+  const query = run.sql
   const command = statementCommand(query)
-  const run = { id: ++nextRunId, sql: query }
-  tab.lastRun.value = { ...run, status: "running" }
+  setRunStatus(tab, run, "running")
   try {
     // Capture the originating connection before any asynchronous work.
     const entry = {
@@ -459,7 +491,7 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
     const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
       "execute_query", { sessionId: tab.id, connection: params, sql: query },
     )
-    tab.lastRun.value = { ...run, status: "succeeded" }
+    setRunStatus(tab, run, "succeeded")
     if (tab.params.value === params) {
       tab.results.value = result
       tab.record({
@@ -471,16 +503,16 @@ async function executeQuery(tab: Tab, sql?: string, discardPending = false) {
       // The schema is read over another connection, which only sees DDL once it commits
       if (changesSchema(query) && transaction === "idle") refreshSchema(connection, params)
     }
+    return true
   } catch (e) {
     const error = toPgError(e)
-    tab.lastRun.value = { ...run, status: isCancelled(error) ? "cancelled" : "failed", error: error.detail }
+    setRunStatus(tab, run, isCancelled(error) ? "cancelled" : "failed", error.detail)
     if (tab.params.value === params) {
       tab.queryError.value = error
       const { transaction, notices } = (e ?? {}) as SessionError
       tab.record({ kind: "command", text: query, sql: query, command, error, notices }, transaction)
     }
-  } finally {
-    tab.isExecuting.value = false
+    return false
   }
 }
 
@@ -523,6 +555,7 @@ async function changeTransaction(
 
 function cancelQuery(tab: Tab) {
   if (!tab.isExecuting.value) return
+  stopping.add(tab)
   invoke("cancel_query", { sessionId: tab.id }).catch((e) => console.warn("Failed to cancel query", e))
 }
 

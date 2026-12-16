@@ -168,11 +168,13 @@ const exCommands: ConsoleExCommand[] = [
   { name: "rollback", prefix: "roll", run: (id) => transactionFromVim(id, "rollback") },
 ]
 
-function requestExecute(id: string, sql?: string) {
+// Runs `queries` in order, or the whole editor text without them
+function requestExecute(id: string, queries?: string[]) {
   const tab = tabs.value.find((entry) => entry.id === id)
-  if (!tab || tab.isBusy.value) return
-  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, sql, confirmed) })
-  const verb = confirmDestructive.value ? destructiveStatement(sql || tab.queryText.value) : null
+  if (!tab || tab.isBusy.value || queries?.length === 0) return
+  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, queries, confirmed) })
+  const verb = !confirmDestructive.value ? null
+    : queries ? queries.map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
   if (!verb) return run()
   destructiveRun.value = verb === "TRUNCATE"
     ? { title: "Run TRUNCATE?", message: "TRUNCATE removes every row from the table.", run }
@@ -332,7 +334,7 @@ function connectionName(tab: ConsoleTab) {
         <Button
           icon="i-lucide-play" variant="primary"
           :disabled="activeTab.isBusy.value"
-          @click="requestExecute(activeTab.id, editorRef?.getQueryAtCursor() ?? undefined)"
+          @click="requestExecute(activeTab.id, editorRef?.getQueriesToRun())"
         >{{ activeTab.isExecuting.value ? "Running..." : "Execute" }}</Button>
         <Button
           v-if="activeTab.isExecuting.value" size="sm" variant="danger" icon="i-lucide-square"
@@ -410,7 +412,7 @@ function connectionName(tab: ConsoleTab) {
         ref="editorRef"
         :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
         :schema="activeTab.schema.value" :height="editorHeight"
-        :ex-commands="exCommands" :run="activeTab.lastRun.value"
+        :ex-commands="exCommands" :runs="activeTab.lastRuns.value"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
