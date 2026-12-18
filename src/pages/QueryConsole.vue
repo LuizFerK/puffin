@@ -4,6 +4,7 @@ import Button from "../components/Button.vue"
 import Select from "../components/Select.vue"
 import Modal from "../components/Modal.vue"
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue"
+import Tabs from "../components/Tabs.vue"
 import QueryEditor, { type ConsoleExCommand } from "../components/console/QueryEditor.vue"
 import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
 import { useQueryStore } from "../stores/queryStore"
@@ -18,6 +19,7 @@ const {
   openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText, setTabSavedQuery,
   resolveConnectTarget,
   executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
+  selectResult, closeResult,
 } = useConsoleStore()
 const { groupedConnections, colorOf } = useConnectionStore()
 const connectionOptions = computed(() => [
@@ -113,6 +115,26 @@ function confirmDiscard(
 
 function requestClose(tab: ConsoleTab) {
   confirmDiscard(tab, "Closing this tab", true, (confirmed) => closeTab(tab, confirmed))
+}
+
+function requestSelectResult(tab: ConsoleTab, id: number | null) {
+  if (id === tab.selectedResultId.value) return selectResult(tab, id)
+  confirmDiscard(tab, "Switching results", false, (confirmed) => selectResult(tab, id, confirmed))
+}
+
+function requestCloseResult(tab: ConsoleTab, id: number) {
+  if (id !== tab.selectedResultId.value) return closeResult(tab, id)
+  confirmDiscard(tab, "Closing this result", false, (confirmed) => closeResult(tab, id, confirmed))
+}
+
+const tabItems = computed(() => tabs.value.map((tab) => ({
+  id: tab.id, tab, title: connectionName(tab),
+  closable: true, closeDisabled: tab.isBusy.value, closeLabel: `Close query ${tab.number}`,
+})))
+
+function requestCloseById(id: string | number) {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (tab) requestClose(tab)
 }
 
 function changeConnection(value: string | number, tab: ConsoleTab) {
@@ -285,44 +307,25 @@ function connectionName(tab: ConsoleTab) {
     <template v-else-if="activeTab">
       <!-- Tabs -->
       <div flex items-center gap-1 px-2 border-b border-gray-800 bg-gray="900/40" shrink-0>
-        <div flex flex-1 min-w-0 items-center overflow-x-auto role="tablist" aria-label="Console tabs">
-          <div
-            v-for="tab in tabs"
-            :key="tab.id"
-            class="group flex shrink-0 items-center gap-1 h-9 pl-3 pr-1.5 border-b-2 text-xs transition-colors"
-            :class="tab === activeTab
-              ? 'border-emerald-500 bg-gray-950 text-gray-200'
-              : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-white/5'"
-          >
-            <button
-              type="button" role="tab" flex items-center gap-2 h-full
-              :aria-selected="tab === activeTab"
-              :title="connectionName(tab)"
-              @click="selectTab(tab.id)"
-            >
-              <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
-              Query {{ tab.number }}
-              <span
-                v-if="hasOpenTransaction(tab)"
-                text="[10px]" font-semibold
-                :class="tab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
-                title="Open transaction"
-              >TX</span>
-              <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
-            </button>
-            <button
-              type="button"
-              class="p-0.5 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10 focus:opacity-100 disabled:opacity-0!"
-              :class="tab === activeTab ? '' : 'opacity-0 group-hover:opacity-100'"
-              :aria-label="`Close query ${tab.number}`"
-              :disabled="tab.isBusy.value"
-              @click="requestClose(tab)"
-            >
-              <span i-lucide-x block text-xs />
-            </button>
-          </div>
-          <Button size="sm" icon="i-lucide-plus" title="New tab" aria-label="New tab" ml-1 @click="openTab()" />
-        </div>
+        <Tabs
+          class="flex-1" label="Console tabs" :items="tabItems" :active="activeTab.id"
+          @select="(id) => selectTab(String(id))" @close="requestCloseById"
+        >
+          <template #tab="{ item: { tab } }">
+            <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
+            Query {{ tab.number }}
+            <span
+              v-if="hasOpenTransaction(tab)"
+              text="[10px]" font-semibold
+              :class="tab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
+              title="Open transaction"
+            >TX</span>
+            <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
+          </template>
+          <template #end>
+            <Button size="sm" icon="i-lucide-plus" title="New tab" aria-label="New tab" ml-1 @click="openTab()" />
+          </template>
+        </Tabs>
         <Button
           v-if="closedTabs.length" size="sm" icon="i-lucide-history" title="Closed tabs" aria-label="Closed tabs"
           @click="openClosedMenu"
@@ -416,7 +419,12 @@ function connectionName(tab: ConsoleTab) {
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
-      <ConsoleTabResults :key="activeTab.id" :tab="activeTab" @append-sql="(sql) => editorRef?.appendText(sql)" />
+      <ConsoleTabResults
+        :key="activeTab.id" :tab="activeTab"
+        @append-sql="(sql) => editorRef?.appendText(sql)"
+        @select-result="(id) => requestSelectResult(activeTab!, id)"
+        @close-result="(id) => requestCloseResult(activeTab!, id)"
+      />
     </template>
 
     <ContextMenu

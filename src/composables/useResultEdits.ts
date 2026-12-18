@@ -37,6 +37,8 @@ interface EditSession {
   id: string
   // Edits run in the tab's session, joining its open transaction when there is one
   onApplied: (applied: AppliedEdits) => void
+  // Why the whole result can't be edited, when it can't
+  readOnly?: Ref<string | null>
 }
 
 // `connection` must point at the database the results were read from, so edits never land elsewhere
@@ -56,7 +58,7 @@ export function useResultEdits(
   )
 
   const readOnlyReasons = computed(
-    () => results.value?.column_meta.map((c) => c.read_only_reason) ?? [],
+    () => results.value?.column_meta.map((c) => session.readOnly?.value ?? c.read_only_reason) ?? [],
   )
 
   watch(results, () => {
@@ -118,7 +120,7 @@ export function useResultEdits(
   async function apply() {
     const result = results.value
     const conn = connection.value
-    if (!result || !conn || pending.value.size === 0 || isApplying.value) return
+    if (!result || !conn || pending.value.size === 0 || isApplying.value || session.readOnly?.value) return
 
     const { updates, targets } = rowUpdates.value
     isApplying.value = true

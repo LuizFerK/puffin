@@ -517,3 +517,105 @@ describe("console tabs", () => {
     expect(invoke).not.toHaveBeenCalledWith("execute_query", expect.anything())
   })
 })
+
+describe("kept results", () => {
+  const rowsOf = (label: string) => ({
+    columns: ["a"], column_meta: [{ name: "a", type_name: "text", source: null, read_only_reason: null }], tables: [],
+    rows: [[label]], row_count: 1, elapsed_ms: 1, transaction: "idle", notices: [],
+  })
+  const command = { columns: [], column_meta: [], tables: [], rows: [], row_count: 3, elapsed_ms: 1, transaction: "idle", notices: [] }
+
+  async function run(store: Awaited<ReturnType<typeof importStore>>, sql: string, response: unknown = rowsOf(sql)) {
+    invoke.mockResolvedValueOnce(response)
+    await store.executeQuery(store.activeTab.value!, sql)
+  }
+
+  it("keeps the most recent results and every pinned one, dropping older results without rows", async () => {
+    const { MAX_RECENT_RESULTS } = await import("../../src/stores/consoleStore")
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const kept = () => tab.resultEntries.value.map((entry) => entry.sql)
+
+    await run(store, "SELECT 0")
+    store.setResultPinned(tab, tab.selectedResultId.value!, true)
+    await run(store, "UPDATE t SET a = 1", command)
+    // The newest result is kept even without rows, so the panel can show it
+    expect(kept()).toEqual(["SELECT 0", "UPDATE t SET a = 1"])
+    for (let i = 1; i <= MAX_RECENT_RESULTS + 2; i++) await run(store, `SELECT ${i}`)
+    expect(kept()).toEqual(["SELECT 0", ...Array.from({ length: MAX_RECENT_RESULTS }, (_, i) => `SELECT ${i + 3}`)])
+    expect(tab.results.value?.rows).toEqual([[`SELECT ${MAX_RECENT_RESULTS + 2}`]])
+
+    // A run in progress or a failed one leaves the kept results alone
+    invoke.mockRejectedValueOnce({ detail: "boom", hint: null, transaction: "idle", notices: [] })
+    await store.executeQuery(tab, "SELECT boom")
+    expect(tab.results.value).toBeNull()
+    expect(tab.queryError.value?.detail).toBe("boom")
+    expect(kept()).toHaveLength(MAX_RECENT_RESULTS + 1)
+
+    const pinned = tab.resultEntries.value[0]
+    store.selectResult(tab, pinned.id)
+    expect(tab.results.value?.rows).toEqual([["SELECT 0"]])
+    expect(tab.queryError.value).toBeNull()
+
+    // Unpinning the shown result keeps it while it stays on screen
+    store.setResultPinned(tab, pinned.id, false)
+    expect(kept()[0]).toBe("SELECT 0")
+    await run(store, "SELECT next")
+    expect(kept()).not.toContain("SELECT 0")
+  })
+
+  it("lets only the newest result on the tab's target be edited", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    await run(store, "SELECT 'old'")
+    const old = tab.selectedResultId.value!
+    await run(store, "SELECT 'new'")
+    const latest = tab.selectedResultId.value!
+    expect(tab.resultReadOnly.value).toBeNull()
+    expect(tab.edits.readOnlyReasons.value).toEqual([null])
+
+    store.selectResult(tab, old)
+    expect(tab.resultReadOnly.value).toContain("later statement")
+    expect(tab.edits.readOnlyReasons.value).toEqual([tab.resultReadOnly.value])
+    tab.edits.startEdit(0, 0)
+    expect(tab.edits.editing.value).toBeNull()
+
+    // Pending edits belong to the shown result, so moving away needs confirmation
+    store.selectResult(tab, latest)
+    await nextTick()
+    tab.edits.setCell(0, 0, "changed")
+    store.selectResult(tab, old)
+    expect(tab.selectedResultId.value).toBe(latest)
+    store.closeResult(tab, latest)
+    expect(tab.resultEntries.value.map((entry) => entry.id)).toContain(latest)
+    store.selectResult(tab, old, true)
+    expect(tab.selectedResultId.value).toBe(old)
+    expect(tab.edits.pending.value.size).toBe(0)
+
+    // A new target keeps the results, read-only, and clears the area
+    store.setTabDatabase(tab, "analytics")
+    expect(tab.results.value).toBeNull()
+    store.selectResult(tab, latest)
+    expect(tab.resultReadOnly.value).toContain("another connection")
+    await store.flushWorkspace()
+  })
+
+  it("closes a pinned result, falling back to the latest unpinned one when it was shown", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    await run(store, "SELECT 1")
+    const recent = tab.selectedResultId.value!
+    await run(store, "SELECT 2")
+    const pinned = tab.selectedResultId.value!
+    store.setResultPinned(tab, pinned, true)
+    tab.resultView.value = "output"
+    store.closeResult(tab, pinned)
+    expect(tab.resultEntries.value.map((entry) => entry.id)).toEqual([recent])
+    expect(tab.selectedResultId.value).toBe(recent)
+    // Closing doesn't leave the output the user is reading
+    expect(tab.resultView.value).toBe("output")
+  })
+})

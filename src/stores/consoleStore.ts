@@ -114,6 +114,32 @@ const COUNTED = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "FETCH
 const COMMITS = new Set(["COMMIT", "END"])
 
 let nextRunId = 0
+let nextResultId = 0
+
+// Results a tab keeps besides its pinned ones
+export const MAX_RECENT_RESULTS = 10
+
+// A statement's result, kept so a later run doesn't lose it
+export interface ResultEntry {
+  id: number
+  sql: string
+  // The tab's target when it ran, by identity: a result is only editable while the tab still points there
+  params: ConnectionParams
+  target: string
+  at: number
+  result: QueryResult
+  // Pinned results stay until closed; the others are dropped once newer ones push them out
+  pinned: boolean
+}
+
+// Keeps every pinned result, the shown one and the most recent others.
+// A result without rows (an UPDATE, a SET) is only kept while it is the newest: Output already logs it.
+function pruneResults(entries: ResultEntry[], shownId: number | null) {
+  const newest = entries[entries.length - 1]
+  const recent = entries.filter((entry) => !entry.pinned && (entry === newest || entry.result.columns?.length))
+  const kept = new Set(recent.slice(-MAX_RECENT_RESULTS))
+  return entries.filter((entry) => entry.pinned || entry.id === shownId || kept.has(entry))
+}
 
 function createTab(draft: Draft) {
   const scope = effectScope(true)
@@ -129,7 +155,28 @@ function createTab(draft: Draft) {
     })
     const schema = computed(() => (params.value && schemas.get(schemaKey(connectionId.value!, params.value.database))) ?? null)
     const databases = computed(() => (connection.value && databaseLists.get(connection.value.id)) ?? [])
-    const results = shallowRef<QueryResult | null>(null)
+    const resultEntries = shallowRef<ResultEntry[]>([])
+    // The result on screen; null shows the run in progress, its error or nothing
+    const selectedResultId = ref<number | null>(null)
+    const latestResultId = ref<number | null>(null)
+    const selectedResult = computed(() => resultEntries.value.find((entry) => entry.id === selectedResultId.value) ?? null)
+    const results = computed<QueryResult | null>({
+      get: () => selectedResult.value?.result ?? null,
+      // Applied cell edits write their rows back into the shown result
+      set: (result) => {
+        const shown = selectedResult.value
+        if (!shown || !result) return
+        resultEntries.value = resultEntries.value.map((entry) => (entry === shown ? { ...entry, result } : entry))
+      },
+    })
+    // Older results may show rows a later statement changed, so only the newest one on the current target is editable
+    const resultReadOnly = computed(() => {
+      const shown = selectedResult.value
+      if (!shown) return null
+      if (shown.params !== params.value) return "Read-only: this result came from another connection or database"
+      if (shown.id !== latestResultId.value) return "Read-only: a later statement ran after this result"
+      return null
+    })
     const queryError = ref<PgError | null>(null)
     const isExecuting = ref(false)
     // Every statement of the tab's last run, in order
@@ -154,9 +201,10 @@ function createTab(draft: Draft) {
       if (after) transaction.value = after
     }
 
-    // Results always belong to the current connection and database: changing either clears them below
+    // Edits only reach the newest result on the current target: see resultReadOnly
     const edits = useResultEdits(results, params, {
       id: draft.id,
+      readOnly: resultReadOnly,
       onApplied: ({ rowCount, transaction: after, notices, error }) => record({
         kind: "command", text: `Cell edits (${rowCount} ${rowCount === 1 ? "row" : "rows"})`, command: "UPDATE",
         rowCount: error ? undefined : rowCount, notices, error,
@@ -164,10 +212,18 @@ function createTab(draft: Draft) {
     })
     const isBusy = computed(() => isExecuting.value || isChangingTransaction.value || edits.isApplying.value)
 
+    // Empties the result area for a run or a new target; kept results stay reachable
     function clearResult() {
       edits.discardAll()
-      results.value = null
+      selectedResultId.value = null
       queryError.value = null
+    }
+
+    function addResult(entry: Omit<ResultEntry, "id" | "pinned">) {
+      const id = ++nextResultId
+      latestResultId.value = id
+      selectedResultId.value = id
+      resultEntries.value = pruneResults([...resultEntries.value, { ...entry, id, pinned: false }], id)
     }
     // A new target needs a new session; callers confirm first when that drops an open transaction
     watch(params, () => {
@@ -182,7 +238,8 @@ function createTab(draft: Draft) {
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
-      results, queryError, isExecuting, lastRuns, isChangingTransaction, transaction, edits, isBusy, clearResult,
+      results, resultEntries, selectedResultId, selectedResult, resultReadOnly, addResult,
+      queryError, isExecuting, lastRuns, isChangingTransaction, transaction, edits, isBusy, clearResult,
       output, resultView, record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
@@ -493,7 +550,7 @@ async function runStatement(tab: Tab, run: QueryRun, connection: Connection, par
     )
     setRunStatus(tab, run, "succeeded")
     if (tab.params.value === params) {
-      tab.results.value = result
+      tab.addResult({ sql: query, params, target: `${connectionLabel(connection)} / ${params.database}`, at: Date.now(), result })
       tab.record({
         kind: "command", text: query, sql: query, command, notices, elapsedMs: result.elapsed_ms,
         rowCount: result.columns?.length || COUNTED.has(command) ? result.row_count : undefined,
@@ -553,6 +610,42 @@ async function changeTransaction(
   }
 }
 
+// Moves the result area to one of the tab's kept results, or to none. Pending cell edits belong to the
+// shown result, so moving to another one discards them. False when the tab can't move now.
+function showResult(tab: Tab, id: number | null, discardPending: boolean) {
+  if (!tabs.value.includes(tab) || tab.edits.isApplying.value ||
+      (id !== null && !tab.resultEntries.value.some((entry) => entry.id === id))) return false
+  if (tab.selectedResultId.value === id) return true
+  if (hasCellEdits(tab) && !discardPending) return false
+  tab.edits.discardAll()
+  tab.queryError.value = null
+  tab.selectedResultId.value = id
+  return true
+}
+
+function selectResult(tab: Tab, id: number | null, discardPending = false) {
+  if (showResult(tab, id, discardPending)) tab.resultView.value = "results"
+}
+
+function setResultPinned(tab: Tab, id: number, pinned: boolean) {
+  const entries = tab.resultEntries.value
+  if (!tabs.value.includes(tab) || !entries.some((entry) => entry.id === id && entry.pinned !== pinned)) return
+  tab.resultEntries.value = pruneResults(
+    entries.map((entry) => (entry.id === id ? { ...entry, pinned } : entry)), tab.selectedResultId.value,
+  )
+}
+
+// Drops a kept result; closing the shown one moves to the most recent unpinned result
+function closeResult(tab: Tab, id: number, discardPending = false) {
+  const entries = tab.resultEntries.value
+  if (!tabs.value.includes(tab) || !entries.some((entry) => entry.id === id)) return
+  if (tab.selectedResultId.value === id) {
+    const fallback = entries.filter((entry) => !entry.pinned && entry.id !== id).pop()?.id ?? null
+    if (!showResult(tab, fallback, discardPending)) return
+  }
+  tab.resultEntries.value = entries.filter((entry) => entry.id !== id)
+}
+
 function cancelQuery(tab: Tab) {
   if (!tab.isExecuting.value) return
   stopping.add(tab)
@@ -566,6 +659,6 @@ export function useConsoleStore() {
     tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, hasUnsavedDrafts, flushWorkspace,
     selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabSavedQuery, setTabConnection,
     setTabDatabase, resolveConnectTarget, executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits,
-    hasOpenTransaction, hasOpenTransactions,
+    hasOpenTransaction, hasOpenTransactions, selectResult, setResultPinned, closeResult,
   }
 }
