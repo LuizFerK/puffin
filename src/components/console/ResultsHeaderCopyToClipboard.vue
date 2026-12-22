@@ -2,6 +2,7 @@
 import { ref } from "vue"
 import type { QueryResult, CellValue } from "../../types"
 import { formatCellValue } from "../../helpers/cellHelpers"
+import { formatMarkdownTable } from "../../helpers/clipboardHelpers"
 import Button from "../Button.vue"
 import Checkbox from "../Checkbox.vue"
 import Modal from "../Modal.vue"
@@ -15,49 +16,6 @@ const removeIndex = ref(false)
 const removeColumnNames = ref(false)
 const copyFormat = ref<"csv" | "pretty">("pretty")
 const copied = ref(false)
-
-function formatPretty(
-  columns: string[],
-  rows: CellValue[][],
-  includeIndex: boolean,
-  includeHeaders: boolean,
-): string {
-  const allCols: string[] = []
-  if (includeIndex) allCols.push("#")
-  allCols.push(...columns)
-
-  const allRows = rows.map((row, i) => {
-    const cells: string[] = []
-    if (includeIndex) cells.push(String(i + 1))
-    cells.push(...row.map(formatCellValue))
-    return cells
-  })
-
-  const widths = allCols.map((col, i) => {
-    const headerLen = includeHeaders ? col.length : 0
-    const maxDataLen = allRows.reduce(
-      (max, row) => Math.max(max, (row[i] ?? "").length),
-      0,
-    )
-    return Math.max(headerLen, maxDataLen)
-  })
-
-  const pad = (s: string, w: number) =>
-    s + " ".repeat(Math.max(0, w - s.length))
-  const separator = widths.map((w) => "-".repeat(w)).join("-+-")
-  const formatRow = (cells: string[]) =>
-    cells.map((c, i) => pad(c, widths[i])).join(" | ")
-
-  const lines: string[] = []
-  if (includeHeaders) {
-    lines.push(formatRow(allCols))
-    lines.push(separator)
-  }
-  for (const row of allRows) {
-    lines.push(formatRow(row))
-  }
-  return "```json\n" + lines.join("\n") + "\n```"
-}
 
 function formatCsv(
   columns: string[],
@@ -99,7 +57,7 @@ function copyToClipboard() {
   const text =
     copyFormat.value === "csv"
       ? formatCsv(columns, rows, includeIndex, includeHeaders)
-      : formatPretty(columns, rows, includeIndex, includeHeaders)
+      : formatMarkdownTable(columns, rows, includeIndex, includeHeaders)
 
   navigator.clipboard.writeText(text)
   copied.value = true
