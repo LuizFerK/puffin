@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import FormInput from "../FormInput.vue"
 import Button from "../Button.vue"
+import Checkbox from "../Checkbox.vue"
 import type { Connection } from "../../types"
 
 const formData = defineModel<Omit<Connection, "id">>({ required: true })
@@ -59,6 +60,13 @@ defineEmits<{
         type="password"
         placeholder="••••••••"
       />
+
+      <div md:col-span-2 pt-1>
+        <Checkbox v-model="formData.ssl">
+          Require TLS
+          <span text-gray-600>(encrypted, certificate not verified)</span>
+        </Checkbox>
+      </div>
     </div>
 
     <div mt-6 px-6 py-4 border-t border-gray-800 flex justify-end gap-3>

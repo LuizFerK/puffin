@@ -49,6 +49,7 @@ const emptyFormState = (): Omit<Connection, "id"> => ({
   database: "",
   username: "",
   password: "",
+  ssl: false,
 })
 
 const formData = ref({ ...emptyFormState() })

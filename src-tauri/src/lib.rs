@@ -12,7 +12,8 @@ use std::time::Instant;
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio_postgres::{types::Type, NoTls};
+use postgres_native_tls::MakeTlsConnector;
+use tokio_postgres::{config::SslMode, types::Type};
 
 mod decode;
 
@@ -69,6 +70,8 @@ struct ConnectionParams {
     database: String,
     username: String,
     password: Option<String>,
+    #[serde(default)]
+    ssl: bool,
 }
 
 #[derive(Serialize)]
@@ -195,16 +198,39 @@ impl PgError {
 
 fn format_pg_error(e: &tokio_postgres::Error) -> PgError {
     if let Some(db_err) = e.as_db_error() {
-        PgError {
+        return PgError {
             detail: db_err.message().to_string(),
             hint: db_err.hint().map(|s| s.to_string()),
-        }
-    } else {
-        PgError {
-            detail: e.to_string(),
-            hint: None,
-        }
+        };
     }
+    let detail = error_chain(e);
+    PgError { hint: tls_hint(&detail), detail }
+}
+
+// tokio-postgres only names the error kind, the actual reason lives in the source chain
+fn error_chain(e: &dyn std::error::Error) -> String {
+    std::iter::successors(Some(e), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+// Matches both tokio-postgres and libpq wording, so pg_dump and psql failures get the same hint
+fn tls_hint(detail: &str) -> Option<String> {
+    let detail = detail.to_lowercase();
+    if detail.contains("server does not support tls") || detail.contains("server does not support ssl") {
+        return Some(
+            "The server does not accept TLS connections. Enable ssl on the server or uncheck \"Require TLS\" for this connection."
+                .into(),
+        );
+    }
+    if detail.contains("tls handshake") || detail.contains("ssl error") || detail.contains("ssl syscall") {
+        return Some(
+            "The TLS handshake with the server failed. Check the server's ssl settings, or a proxy in between that may be terminating TLS."
+                .into(),
+        );
+    }
+    None
 }
 
 struct CatalogColumn {
@@ -453,6 +479,32 @@ fn row_to_json(row: &tokio_postgres::Row) -> Vec<serde_json::Value> {
         .collect()
 }
 
+// Prefer falls back to plain text when the server refuses TLS, Require fails instead
+fn ssl_mode(require: bool) -> SslMode {
+    if require {
+        SslMode::Require
+    } else {
+        SslMode::Prefer
+    }
+}
+
+fn libpq_ssl_mode(require: bool) -> &'static str {
+    if require {
+        "require"
+    } else {
+        "prefer"
+    }
+}
+
+// Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require
+fn tls_connector() -> Result<MakeTlsConnector, PgError> {
+    let connector = native_tls::TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| PgError::new(format!("TLS initialization failed: {}", e)))?;
+    Ok(MakeTlsConnector::new(connector))
+}
+
 async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
     // Built field by field so empty passwords and values with spaces need no escaping
     let mut config = tokio_postgres::Config::new();
@@ -464,9 +516,10 @@ async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client,
     if let Some(password) = connection.password.filter(|p| !p.is_empty()) {
         config.password(password);
     }
+    config.ssl_mode(ssl_mode(connection.ssl));
 
     let (client, conn) = config
-        .connect(NoTls)
+        .connect(tls_connector()?)
         .await
         .map_err(|e| format_pg_error(&e))?;
 
@@ -699,6 +752,7 @@ fn pg_command(bin: &str, connection: &ConnectionParams) -> Command {
     if let Some(password) = connection.password.as_deref().filter(|p| !p.is_empty()) {
         cmd.env("PGPASSWORD", password);
     }
+    cmd.env("PGSSLMODE", libpq_ssl_mode(connection.ssl));
     cmd
 }
 
@@ -753,10 +807,9 @@ async fn wait_child(bin: &str, mut child: Child, tail: VecDeque<String>) -> Resu
     if status.success() {
         return Ok(());
     }
-    Err(PgError {
-        detail: failure_detail(&tail),
-        hint: Some(format!("{} exited with {}", bin, status)),
-    })
+    let detail = failure_detail(&tail);
+    let hint = tls_hint(&detail).unwrap_or_else(|| format!("{} exited with {}", bin, status));
+    Err(PgError { detail, hint: Some(hint) })
 }
 
 async fn run_streaming(bin: &str, mut cmd: Command, on_log: &Channel<String>) -> Result<(), PgError> {
@@ -1026,5 +1079,59 @@ mod tests {
         let name = backup_file_name("my db/../x");
         assert!(name.starts_with("my_db____x-"));
         assert!(name.ends_with(".dump"));
+    }
+
+    #[test]
+    fn ssl_mode_requires_tls_only_when_checked() {
+        assert_eq!(ssl_mode(true), SslMode::Require);
+        assert_eq!(ssl_mode(false), SslMode::Prefer);
+        assert_eq!(libpq_ssl_mode(true), "require");
+        assert_eq!(libpq_ssl_mode(false), "prefer");
+    }
+
+    #[test]
+    fn tls_hint_explains_a_server_without_tls() {
+        let tokio_postgres = "error performing TLS handshake: server does not support TLS";
+        let libpq = "pg_dump: error: connection to server at \"db\" (10.0.0.1), port 5432 failed: server does not support SSL, but SSL was required";
+        for detail in [tokio_postgres, libpq] {
+            assert!(tls_hint(detail).unwrap().contains("uncheck \"Require TLS\""), "{detail}");
+        }
+    }
+
+    #[test]
+    fn tls_hint_explains_a_failed_handshake() {
+        let tokio_postgres = "error performing TLS handshake: unexpected EOF";
+        let libpq = "psql: error: connection to server at \"db\" failed: SSL error: wrong version number";
+        for detail in [tokio_postgres, libpq] {
+            assert!(tls_hint(detail).unwrap().contains("handshake"), "{detail}");
+        }
+    }
+
+    #[test]
+    fn tls_hint_ignores_unrelated_errors() {
+        assert_eq!(tls_hint("error connecting to server: Connection refused (os error 111)"), None);
+        assert_eq!(tls_hint("password authentication failed for user \"admin\""), None);
+    }
+
+    #[derive(Debug)]
+    struct Chained(&'static str, Option<Box<Chained>>);
+
+    impl std::fmt::Display for Chained {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Chained {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|e| e as _)
+        }
+    }
+
+    #[test]
+    fn error_chain_includes_every_cause() {
+        let cause = Chained("server does not support TLS", None);
+        let error = Chained("error performing TLS handshake", Some(Box::new(cause)));
+        assert_eq!(error_chain(&error), "error performing TLS handshake: server does not support TLS");
     }
 }

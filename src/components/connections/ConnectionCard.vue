@@ -50,9 +50,16 @@ defineEmits<{
     </div>
 
     <div flex-1 flex flex-col w-10>
-      <span font-medium text-gray-200 text-base
-        >{{ connectionLabel(connection) }}</span
-      >
+      <span font-medium text-gray-200 text-base flex items-center gap-1.5
+        >{{ connectionLabel(connection) }}
+        <span
+          v-if="connection.ssl"
+          i-lucide-lock
+          text-xs
+          text-gray-500
+          title="Requires TLS"
+        ></span
+      ></span>
       <span text-sm text-gray-500 font-mono mt-0.5 truncate
         >{{ connection.host }}:{{ connection.port }}/{{
           connection.database
