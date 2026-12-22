@@ -1,18 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue"
 import FormInput from "../FormInput.vue"
 import Button from "../Button.vue"
 import Checkbox from "../Checkbox.vue"
 import type { Connection } from "../../types"
 
 const formData = defineModel<Omit<Connection, "id">>({ required: true })
-
-const ssl = computed({
-  get: () => Boolean(formData.value.ssl),
-  set: (value: boolean) => {
-    formData.value.ssl = value
-  },
-})
 
 defineEmits<{
   submit: []
@@ -70,7 +62,10 @@ defineEmits<{
       />
 
       <div md:col-span-2 pt-1>
-        <Checkbox v-model="ssl">Use TLS / SSL</Checkbox>
+        <Checkbox v-model="formData.ssl">
+          Require TLS
+          <span text-gray-600>(encrypted, certificate not verified)</span>
+        </Checkbox>
       </div>
     </div>
 

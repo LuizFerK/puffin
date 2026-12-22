@@ -7,7 +7,7 @@ export interface Connection {
   database: string
   username: string
   password?: string
-  ssl?: boolean
+  ssl: boolean
 }
 
 export interface SavedQuery {

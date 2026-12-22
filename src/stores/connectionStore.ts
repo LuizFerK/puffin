@@ -77,7 +77,9 @@ async function loadConnections() {
   if (raw) {
     // Decrypt passwords after loading
     connections.value = await Promise.all(
-      raw.map(async (conn) => {
+      raw.map(async (stored) => {
+        // Connections saved before TLS support have no ssl field
+        const conn = { ...stored, ssl: stored.ssl ?? false }
         if (conn.password) {
           try {
             const decrypted: string = await invoke("decrypt_password", {
