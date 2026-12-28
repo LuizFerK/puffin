@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue"
-import Button from "../Button.vue"
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import PgErrorMessage from "../console/PgErrorMessage.vue"
 import { formatDuration } from "../../helpers/backupHelpers"
 import type { BackupJob } from "../../types"
@@ -16,16 +15,33 @@ defineEmits<{
 const logRef = ref<HTMLElement | null>(null)
 
 const STATUS = {
-  running: { icon: "i-lucide-loader-2 animate-spin", color: "text-yellow-500" },
-  success: { icon: "i-lucide-circle-check", color: "text-emerald-500" },
-  error: { icon: "i-lucide-circle-x", color: "text-red-400" },
+  running: "i-lucide-loader-circle animate-spin text-emerald-400",
+  success: "i-lucide-circle-check text-emerald-400",
+  error: "i-lucide-circle-x text-red-400",
 }
 
-const status = computed(() => STATUS[props.job.status])
-
-const elapsed = computed(() =>
-  props.job.finishedAt ? formatDuration(props.job.finishedAt - props.job.startedAt) : null,
+// Ticks once a second while the job runs, so the elapsed time stays current
+const now = ref(Date.now())
+let timer = 0
+watch(
+  () => props.job.status,
+  (status) => {
+    clearInterval(timer)
+    if (status === "running") timer = window.setInterval(() => (now.value = Date.now()), 1000)
+  },
+  { immediate: true },
 )
+onBeforeUnmount(() => clearInterval(timer))
+
+const elapsed = computed(() => formatDuration(Math.max(0, (props.job.finishedAt ?? now.value) - props.job.startedAt)))
+
+// Puffin's own lines read as commands; pg_dump and pg_restore prefix warnings and errors
+function lineTone(line: string) {
+  if (line.startsWith("puffin:")) return "text-pf-text"
+  if (/\bwarning:/i.test(line)) return "text-amber-300"
+  if (/\b(error|fatal):/i.test(line)) return "text-red-300"
+  return ""
+}
 
 // Follow the tail only while the user hasn't scrolled up to read something.
 // The log is replaced once per batch, so this runs per batch, not per line.
@@ -42,49 +58,61 @@ watch(
 </script>
 
 <template>
-  <div flex flex-col min-h-0 flex-1 border border-gray-800 rounded-xl overflow-hidden>
-    <div h-11 px-4 flex items-center gap-2 border-b border-gray-800 text-xs shrink-0>
-      <div :class="[status.icon, status.color]" text-sm></div>
-      <span text-gray-200 font-medium>{{ job.title }}</span>
-      <span v-if="elapsed" text-gray-600>· {{ elapsed }}</span>
+  <div flex-1 min-h-65 flex flex-col overflow-hidden rounded-10px border border-pf-line bg-pf-bg>
+    <div shrink-0 flex flex-wrap items-center gap-2.5 px-3.5 py-3 border-b border-pf-line>
+      <span :class="STATUS[job.status]" class="text-[15px]"></span>
+      <span min-w-0 truncate text-pf-title font-medium>{{ job.title }}</span>
       <div flex-1></div>
-      <Button
+      <span text-pf-muted class="text-[11.5px]">{{ elapsed }}</span>
+      <button
         v-if="job.status !== 'running'"
-        icon="i-lucide-x"
-        variant="secondary"
-        title="Dismiss"
-        class="px-2! py-1!"
+        type="button"
+        h-6.5
+        px-2.5
+        rounded-md
+        border
+        border-solid
+        border-pf-edge
+        text-pf-soft
+        cursor-pointer
+        transition-colors
+        hover:bg-pf-hover
+        hover:text-pf-title
+        class="text-[11.5px]"
         @click="$emit('dismiss')"
-      />
+      >
+        Dismiss
+      </button>
     </div>
 
-    <div v-if="job.error" flex flex-col px-4 py-3 border-b border-gray-800 bg-red-500="/5">
+    <!-- pg_dump reports no total, so the bar only says that work is going on -->
+    <div v-if="job.status === 'running'" h-0.75 shrink-0 overflow-hidden bg-pf-hover>
+      <div h-full w="1/3" bg-emerald-400 class="job-progress"></div>
+    </div>
+
+    <div v-if="job.error" shrink-0 flex flex-col px-3.5 py-3 border-b border-pf-line class="bg-[rgba(248,113,113,0.05)]">
       <PgErrorMessage :error="job.error" />
     </div>
 
-    <div ref="logRef" bg="[#0d1117]" flex-1 overflow-y-auto p-4 min-h-24>
-      <pre
-        v-if="job.log.length > 0"
-        m-0
-        font-mono
-        text-xs
-        leading-5
-        text-gray-500
-        whitespace-pre-wrap
-        break-all
-      >{{ job.log.join("\n") }}</pre>
-      <span v-else-if="job.status === 'running'" text-xs text-gray-600>Waiting for output...</span>
-      <p
-        v-if="job.status === 'success' && job.successMessage"
-        m-0
-        font-mono
-        text-xs
-        leading-5
-        font-semibold
-        text-emerald-500
-      >
-        {{ job.successMessage }}
-      </p>
+    <div ref="logRef" flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 leading-5 text-pf-muted class="text-[11.5px]">
+      <div v-for="(line, i) in job.log" :key="i" whitespace-pre-wrap break-all :class="lineTone(line)">{{ line }}</div>
+      <div v-if="job.log.length === 0 && job.status === 'running'" text-pf-faint>Waiting for output…</div>
+      <div v-if="job.status === 'success' && job.successMessage" text-emerald-300>{{ job.successMessage }}</div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.job-progress {
+  animation: job-progress 1.4s ease-in-out infinite;
+}
+
+@keyframes job-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-progress { animation: none; width: 100%; opacity: 0.4; }
+}
+</style>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue"
-import Button from "../Button.vue"
-import { formatDateTime } from "../../helpers/dateHelpers"
+import ActionButton from "./ActionButton.vue"
 import { formatBytes, formatDuration } from "../../helpers/backupHelpers"
+import { formatBackupCreated, formatBackupShortDate } from "./format"
 import type { Backup } from "../../types"
 
 const props = defineProps<{
   backup: Backup
+  color: string
   isRunning: boolean
 }>()
 
@@ -17,63 +18,77 @@ defineEmits<{
 }>()
 
 const facts = computed(() => [
-  { label: "Created", value: formatDateTime(props.backup.createdAt) },
-  { label: "Size", value: formatBytes(props.backup.sizeBytes) },
-  { label: "Took", value: formatDuration(props.backup.durationMs) },
+  { label: "SIZE", value: formatBytes(props.backup.sizeBytes) },
+  { label: "DURATION", value: formatDuration(props.backup.durationMs) },
+  { label: "CREATED", value: formatBackupCreated(props.backup.createdAt) },
 ])
+
+const source = computed(() => `${props.backup.connectionName} · ${props.backup.host}:${props.backup.port}/${props.backup.database}`)
 </script>
 
 <template>
-  <div flex flex-col gap-5 border border-gray-800 rounded-xl p-5 shrink-0>
-    <div flex items-start gap-4>
-      <div
-        w-10
-        h-10
-        rounded-lg
-        bg-blue-500="/10"
-        flex
-        items-center
-        justify-center
-        shrink-0
-      >
-        <div i-lucide-file-archive text-blue-400 text-lg></div>
+  <div flex flex-col gap-5 shrink-0>
+    <div flex flex-wrap items-start gap-3>
+      <div min-w-0 style="flex: 1 1 260px">
+        <div text-pf-label class="text-[10.5px] tracking-[0.06em]">BACKUP</div>
+        <h2 m-0 mt-1.5 truncate text-pf-title font-semibold class="text-[18px]">
+          {{ backup.database }} · {{ formatBackupShortDate(backup.createdAt) }}
+        </h2>
       </div>
-      <div flex-1 min-w-0 flex flex-col gap-1>
-        <span text-base font-semibold text-gray-200 truncate>{{ backup.connectionName }}</span>
-        <span text-xs font-mono text-gray-500 truncate>
-          {{ backup.host }}:{{ backup.port }}/{{ backup.database }}
-        </span>
-      </div>
+      <ActionButton
+        variant="danger"
+        icon="i-lucide-trash-2"
+        title="Delete backup"
+        aria-label="Delete backup"
+        :disabled="isRunning"
+        @click="$emit('delete')"
+      />
+      <ActionButton variant="solid" icon="i-lucide-rotate-ccw" :disabled="isRunning" @click="$emit('restore')">
+        Restore…
+      </ActionButton>
     </div>
 
-    <dl grid grid-cols-3 gap-4 m-0 text-xs>
-      <div v-for="fact in facts" :key="fact.label" flex flex-col gap-1>
-        <dt text-gray-500>{{ fact.label }}</dt>
-        <dd m-0 text-gray-200 font-mono>{{ fact.value }}</dd>
+    <dl m-0 grid grid-cols-3 gap-px overflow-hidden rounded-10px border border-pf-line bg-pf-line>
+      <div v-for="fact in facts" :key="fact.label" min-w-0 px-3.5 py-3 bg-pf-bg>
+        <dt text-pf-label class="text-[10.5px] tracking-[0.06em]">{{ fact.label }}</dt>
+        <dd m-0 mt-1.25 truncate text-pf-title font-semibold>{{ fact.value }}</dd>
       </div>
     </dl>
 
-    <div flex items-center gap-2>
-      <Button
-        variant="primary"
-        icon="i-lucide-archive-restore"
-        :disabled="isRunning"
-        @click="$emit('restore')"
-      >
-        Restore...
-      </Button>
-      <Button variant="secondary" icon="i-lucide-folder-open" @click="$emit('reveal')">
-        Show file
-      </Button>
-      <div flex-1></div>
-      <Button
-        variant="ghost-danger"
-        icon="i-lucide-trash"
-        :disabled="isRunning"
-        @click="$emit('delete')"
-      >
-        Delete
-      </Button>
-    </div>
+    <dl m-0 flex flex-col gap-2 text-pf-muted class="text-[11.5px]">
+      <div flex gap-2.5 min-w-0>
+        <dt w-22.5 shrink-0 text-pf-label>Source</dt>
+        <dd m-0 min-w-0 flex items-center gap-1.5 text-pf-text>
+          <span w-1.5 h-1.5 shrink-0 rounded-full :style="{ background: color }"></span>
+          <span truncate :title="source">{{ source }}</span>
+        </dd>
+      </div>
+      <div flex gap-2.5 min-w-0>
+        <dt w-22.5 shrink-0 text-pf-label>Format</dt>
+        <dd m-0 text-pf-text>pg_dump custom archive</dd>
+      </div>
+      <div flex gap-2.5 min-w-0>
+        <dt w-22.5 shrink-0 text-pf-label>File</dt>
+        <dd m-0 min-w-0>
+          <button
+            type="button"
+            max-w-full
+            p-0
+            flex
+            items-center
+            gap-1.5
+            text-left
+            text-pf-text
+            cursor-pointer
+            hover:text-pf-title
+            :title="`Show ${backup.path} in the file manager`"
+            @click="$emit('reveal')"
+          >
+            <span truncate>{{ backup.path }}</span>
+            <span i-lucide-external-link shrink-0 text-pf-faint class="text-[11px]"></span>
+          </button>
+        </dd>
+      </div>
+    </dl>
   </div>
 </template>

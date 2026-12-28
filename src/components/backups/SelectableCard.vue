@@ -20,7 +20,7 @@ defineProps<{
     :class="
       selected
         ? 'bg-emerald-500/5 border-emerald-500/40'
-        : 'bg-transparent border-gray-800 hover:border-gray-700 hover:bg-white/3'
+        : 'bg-transparent border-gray-800 hover:border-gray-700 hover:bg-pf-overlay/3'
     "
   >
     <slot />

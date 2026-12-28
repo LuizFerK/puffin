@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { formatDateTime, timeAgo } from "../../helpers/dateHelpers"
-import { formatBytes } from "../../helpers/backupHelpers"
+import { formatBytes, formatDuration } from "../../helpers/backupHelpers"
+import { backupAge, formatBackupDate } from "./format"
 import type { Backup } from "../../types"
 
 defineProps<{
@@ -14,38 +14,36 @@ defineEmits<{
 </script>
 
 <template>
-  <div
-    p-4
-    py-3
+  <button
+    type="button"
+    w-full
+    mb-1
+    p-2.5
     flex
-    gap-3
     items-center
+    gap-3
+    text-left
+    rounded-lg
+    border
+    border-solid
     cursor-pointer
     transition-colors
-    border-l-2
-    :class="isActive ? 'bg-white/5 border-emerald-500/50' : 'hover:bg-white/5 border-transparent'"
+    :class="isActive ? 'border-pf-accent-bright/35 bg-pf-accent-bright/5' : 'border-transparent hover:bg-pf-hover/60'"
+    :aria-current="isActive ? 'true' : undefined"
     @click="$emit('select')"
   >
-    <div i-lucide-file-archive text-blue="500/70" shrink-0></div>
-    <div flex-1 flex flex-col gap-1 min-w-0>
-      <span text-sm font-medium text-gray-200 font-mono>{{ formatDateTime(backup.createdAt) }}</span>
-      <div text-xs flex items-center gap-1.5 min-w-0 whitespace-nowrap>
-        <span
-          truncate
-          px-1
-          pt-0.5
-          rounded
-          bg-gray-800
-          text="[10px]"
-          text-gray-400
-          border
-          border-gray-700
-          >{{ backup.database }}</span
-        >
-        <span shrink-0 text-gray-600 mt-0.5>{{ formatBytes(backup.sizeBytes) }}</span>
-        <span shrink-0 text-gray-700 mt-0.5>·</span>
-        <span shrink-0 text-gray-600 mt-0.5>{{ timeAgo(backup.createdAt) }}</span>
-      </div>
-    </div>
-  </div>
+    <span w-8.5 h-8.5 shrink-0 grid place-items-center rounded-lg bg-pf-hover text-pf-muted>
+      <span i-lucide-archive class="text-[15px]"></span>
+    </span>
+    <span flex-1 min-w-0>
+      <span block truncate text-pf-title font-medium>{{ backup.database }}</span>
+      <span block mt-0.75 truncate text-pf-muted class="text-[11.5px]">
+        {{ formatBackupDate(backup.createdAt) }} · {{ formatDuration(backup.durationMs) }}
+      </span>
+    </span>
+    <span shrink-0 text-right>
+      <span block text-pf-text class="text-[11.5px]">{{ formatBytes(backup.sizeBytes) }}</span>
+      <span block mt-0.75 text-pf-faint class="text-[11px]">{{ backupAge(backup.createdAt) }}</span>
+    </span>
+  </button>
 </template>
