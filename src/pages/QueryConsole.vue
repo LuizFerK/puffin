@@ -13,6 +13,7 @@ import { useConsoleStore, type ConsoleTab, type ExplainMode } from "../stores/co
 import { connectionLabel } from "../helpers/connectionHelpers"
 import { useSettingsStore } from "../stores/settingsStore"
 import { destructiveStatement } from "../sql/completion"
+import { analyzedStatement } from "../sql/explain/rewrite"
 
 const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, startOverWorkspace, flushWorkspace,
@@ -209,13 +210,20 @@ function requestExecute(id: string, queries?: string[], explain?: ExplainMode) {
   const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => {
     void executeQuery(tab, queries, confirmed, explain)
   })
-  // An Explain doesn't run the statement, and an Analyze rolls back what it changed
-  const verb = !confirmDestructive.value || explain ? null
-    : queries ? queries.map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
+  // An Explain only runs a statement that is already an EXPLAIN ANALYZE. An Analyze rolls back what it
+  // changed, but until then it locks and writes every row it touches, so it still asks.
+  const runs = (sql: string) => explain !== "plan" || analyzedStatement(sql) !== null
+  const verb = !confirmDestructive.value ? null
+    : queries ? queries.filter(runs).map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
   if (!verb) return run()
+  const analyzing = explain === "analyze"
+    ? " Analyze rolls it back afterwards, but it locks and rewrites those rows while it runs." : ""
   destructiveRun.value = verb === "TRUNCATE"
-    ? { title: "Run TRUNCATE?", message: "TRUNCATE removes every row from the table.", run }
-    : { title: `${verb} without WHERE`, message: `This ${verb} has no WHERE clause and will affect every row in the table.`, run }
+    ? { title: "Run TRUNCATE?", message: `TRUNCATE removes every row from the table.${analyzing}`, run }
+    : {
+        title: `${verb} without WHERE`,
+        message: `This ${verb} has no WHERE clause and will affect every row in the table.${analyzing}`, run,
+      }
 }
 
 const formatError = ref("")

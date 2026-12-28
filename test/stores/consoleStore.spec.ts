@@ -597,6 +597,21 @@ describe("kept results", () => {
     expect(kept()).not.toContain("SELECT 0")
   })
 
+  it("keeps an Analyze in the history as the statement it measured, not as a runnable EXPLAIN ANALYZE", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const sql = "UPDATE t SET a = 1 WHERE id = 1"
+    invoke.mockResolvedValueOnce(rowsOf("plan"))
+    await store.executeQuery(tab, [sql], false, "analyze")
+    expect(invoke).toHaveBeenCalledWith("explain_analyze", expect.objectContaining({ sql: expect.stringContaining("ANALYZE") }))
+    expect(addHistoryQuery).toHaveBeenLastCalledWith(expect.objectContaining({ code: sql }))
+
+    invoke.mockResolvedValueOnce(rowsOf("plan"))
+    await store.executeQuery(tab, [sql], false, "plan")
+    expect(addHistoryQuery).toHaveBeenLastCalledWith(expect.objectContaining({ code: expect.stringMatching(/^EXPLAIN \(/) }))
+  })
+
   it("lets only the newest result on the tab's target be edited", async () => {
     const store = await importStore()
     await store.loadWorkspace()

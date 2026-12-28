@@ -585,10 +585,12 @@ async function runStatement(
   setRunStatus(tab, run, "running")
   try {
     // Capture the originating connection before any asynchronous work. History keeps a typed statement as
-    // written, as running it again rewrites it again, and an action's EXPLAIN as built.
+    // written, as running it again rewrites it again, and an Explain as built. An Analyze is kept as the
+    // statement it measured: its EXPLAIN ANALYZE is only rolled back by the action, so running it again
+    // from the history would apply what it changes.
     const entry = {
       connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(),
-      code: explain ? query : run.sql,
+      code: explain && !prepared.rollBack ? query : run.sql,
     }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
     const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
