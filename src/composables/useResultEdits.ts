@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef, watch, type InjectionKey, type Ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
-import type { CellValue, PgError, QueryResult, TxStatus } from "../types"
+import type { CellValue, Notice, PgError, QueryResult, Settled, TxStatus } from "../types"
 import type { ConnectionParams } from "../helpers/connectionHelpers"
 import {
   buildRowUpdates,
@@ -25,10 +25,20 @@ function patchRows(
   return next
 }
 
+export interface AppliedEdits {
+  rowCount: number
+  // Missing when the edits failed without reaching the session
+  transaction?: TxStatus
+  notices: Notice[]
+  error?: PgError
+}
+
 interface EditSession {
   id: string
   // Edits run in the tab's session, joining its open transaction when there is one
-  onTransaction: (status: TxStatus) => void
+  onApplied: (applied: AppliedEdits) => void
+  // Why the whole result can't be edited, when it can't
+  readOnly?: Ref<string | null>
 }
 
 // `connection` must point at the database the results were read from, so edits never land elsewhere
@@ -48,7 +58,7 @@ export function useResultEdits(
   )
 
   const readOnlyReasons = computed(
-    () => results.value?.column_meta.map((c) => c.read_only_reason) ?? [],
+    () => results.value?.column_meta.map((c) => session.readOnly?.value ?? c.read_only_reason) ?? [],
   )
 
   watch(results, () => {
@@ -110,26 +120,30 @@ export function useResultEdits(
   async function apply() {
     const result = results.value
     const conn = connection.value
-    if (!result || !conn || pending.value.size === 0 || isApplying.value) return
+    if (!result || !conn || pending.value.size === 0 || isApplying.value || session.readOnly?.value) return
 
     const { updates, targets } = rowUpdates.value
     isApplying.value = true
 
     try {
-      const { rows: updated, transaction } = await invoke<{ rows: CellValue[][]; transaction: TxStatus }>(
+      const { rows: updated, transaction, notices } = await invoke<{ rows: CellValue[][] } & Settled>(
         "apply_cell_edits",
         { sessionId: session.id, connection: conn, edits: updates },
       )
       // A tab that switched targets meanwhile already has a new session
-      if (connection.value === conn) session.onTransaction(transaction)
+      if (connection.value === conn) session.onApplied({ rowCount: updates.length, transaction, notices })
       // Replacing the result also resets pending edits through the watcher above
       if (results.value === result && connection.value === conn) {
         results.value = { ...result, rows: patchRows(result.rows, targets, updated) }
       }
     } catch (e) {
-      const error = e as PgError & { transaction?: TxStatus }
-      if (error.transaction && connection.value === conn) session.onTransaction(error.transaction)
-      applyError.value = { detail: error.detail, hint: error.hint }
+      const error = e as PgError & Partial<Settled>
+      applyError.value = { detail: error.detail, hint: error.hint, ...(error.code ? { code: error.code } : {}) }
+      if (connection.value === conn) {
+        session.onApplied({
+          rowCount: updates.length, transaction: error.transaction, notices: error.notices ?? [], error: applyError.value,
+        })
+      }
     } finally {
       isApplying.value = false
     }

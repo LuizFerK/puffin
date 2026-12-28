@@ -3,6 +3,8 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from "vue"
 
 export interface ContextMenuItem {
   label: string
+  // Needed when labels can repeat
+  key?: string | number
   icon: string
   action: () => void
   disabled?: boolean
@@ -79,7 +81,7 @@ onBeforeUnmount(() => {
     >
       <button
         v-for="item in items"
-        :key="item.label"
+        :key="item.key ?? item.label"
         class="context-menu-item"
         :disabled="item.disabled"
         @click="select(item)"

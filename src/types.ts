@@ -10,6 +10,15 @@ export interface Connection {
   ssl: boolean
 }
 
+// The last query a console tab ran, which the editor marks next to the statement
+export interface QueryRun {
+  id: number
+  sql: string
+  // pending: queued behind the run's earlier statements; skipped: the run stopped before reaching it
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "skipped"
+  error?: string
+}
+
 export interface SavedQuery {
   id: number
   name: string
@@ -87,6 +96,22 @@ export interface RowUpdate {
 export interface PgError {
   detail: string
   hint: string | null
+  // SQLSTATE, when the server reported the error
+  code?: string
+}
+
+// A NOTICE or WARNING the server sent while running a statement
+export interface Notice {
+  severity: string
+  message: string
+  detail: string | null
+  hint: string | null
+}
+
+// Where a console command left its tab's session
+export interface Settled {
+  transaction: TxStatus
+  notices: Notice[]
 }
 
 // Transaction state of a console tab's session; "failed" only accepts a rollback

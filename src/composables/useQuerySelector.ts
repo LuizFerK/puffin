@@ -12,7 +12,7 @@ export interface QuerySegment {
  * Splits the editor text into individual queries (delimited by `;` or blank lines
  * outside strings and comments, the same split autocomplete uses),
  * highlights the active segment with decorations, and provides `getQueryAtCursor()`
- * to retrieve the query text under the cursor.
+ * to retrieve the query text under the cursor and `getSegmentsToRun()` for the statements a selection covers.
  *
  * Call `dispose()` when tearing down the editor.
  */
@@ -96,6 +96,43 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     return getSegmentAtCursor()?.text ?? null
   }
 
+  /**
+   * The statements a run covers, top to bottom: every statement the selection touches, or the one under the
+   * cursor when nothing is selected.
+   */
+  function getSegmentsToRun(): QuerySegment[] {
+    const model = editor.getModel()
+    const selection = editor.getSelection()
+    if (!model || !selection || selection.isEmpty()) {
+      const segment = getSegmentAtCursor()
+      return segment ? [segment] : []
+    }
+    const from = model.getOffsetAt(selection.getStartPosition())
+    const to = model.getOffsetAt(selection.getEndPosition())
+    // No cursor offset: a blank line inside the selection still separates statements
+    return getSegments(-1).filter((seg) => seg.end > from && seg.start < to)
+  }
+
+  /**
+   * The statements with these texts, in order: the ones a run would cover now when they still match,
+   * otherwise each the first statement with its text after the one found before it. Null where none matches.
+   */
+  function findSegments(texts: string[]): (QuerySegment | null)[] {
+    const toRun = getSegmentsToRun()
+    if (toRun.length === texts.length && toRun.every((seg, i) => seg.text === texts[i])) return toRun
+    const model = editor.getModel()
+    const position = editor.getPosition()
+    if (!model || !position) return texts.map(() => null)
+    const segments = getSegments(model.getOffsetAt(position))
+    let from = 0
+    return texts.map((text) => {
+      const index = segments.findIndex((seg, i) => i >= from && seg.text === text)
+      if (index < 0) return null
+      from = index + 1
+      return segments[index]
+    })
+  }
+
   // ── Active query highlight ──────────────────────────────────────────
 
   function debouncedHighlight() {
@@ -143,5 +180,5 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     decorationCollection.clear()
   }
 
-  return { getQueryAtCursor, getSegmentAtCursor, dispose }
+  return { getQueryAtCursor, getSegmentAtCursor, getSegmentsToRun, findSegments, dispose }
 }

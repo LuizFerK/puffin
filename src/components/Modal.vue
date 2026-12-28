@@ -37,7 +37,6 @@ const emit = defineEmits<{
           mx-4
           transition-all
           :class="wide ? 'max-w-3xl' : 'max-w-md'"
-          overflow-hidden
           @click.stop
         >
           <!-- Header -->

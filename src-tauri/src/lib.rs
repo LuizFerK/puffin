@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use postgres_native_tls::MakeTlsConnector;
-use tokio_postgres::{config::SslMode, types::Type};
+use tokio_postgres::{config::SslMode, types::Type, AsyncMessage};
 
 mod console_workspace;
 mod decode;
@@ -190,12 +192,24 @@ fn group_tables(rows: Vec<tokio_postgres::Row>) -> Vec<TableInfo> {
 struct PgError {
     detail: String,
     hint: Option<String>,
+    // The SQLSTATE, so the UI can tell a cancelled statement from a failed one
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 impl PgError {
     fn new(detail: impl Into<String>) -> Self {
-        PgError { detail: detail.into(), hint: None }
+        PgError { detail: detail.into(), hint: None, code: None }
     }
+}
+
+// A NOTICE or WARNING the server sent while running a statement, such as RAISE NOTICE output
+#[derive(Serialize)]
+struct Notice {
+    severity: String,
+    message: String,
+    detail: Option<String>,
+    hint: Option<String>,
 }
 
 fn format_pg_error(e: &tokio_postgres::Error) -> PgError {
@@ -203,10 +217,11 @@ fn format_pg_error(e: &tokio_postgres::Error) -> PgError {
         return PgError {
             detail: db_err.message().to_string(),
             hint: db_err.hint().map(|s| s.to_string()),
+            code: Some(db_err.code().code().to_string()),
         };
     }
     let detail = error_chain(e);
-    PgError { hint: tls_hint(&detail), detail }
+    PgError { hint: tls_hint(&detail), detail, code: None }
 }
 
 // tokio-postgres only names the error kind, the actual reason lives in the source chain
@@ -512,25 +527,68 @@ fn tls_connector() -> Result<MakeTlsConnector, PgError> {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
-    connect_within(connection, CONNECT_TIMEOUT).await
+    connect_within(connection, CONNECT_TIMEOUT, None).await
+}
+
+// A console session's connection, which also hands over what the server notices and warns about
+async fn connect_session(
+    connection: ConnectionParams,
+) -> Result<(tokio_postgres::Client, UnboundedReceiver<Notice>), PgError> {
+    let (sender, notices) = unbounded_channel();
+    let client = connect_within(connection, CONNECT_TIMEOUT, Some(sender)).await?;
+    Ok((client, notices))
 }
 
 async fn connect_within(
     connection: ConnectionParams,
     timeout: Duration,
+    notices: Option<UnboundedSender<Notice>>,
 ) -> Result<tokio_postgres::Client, PgError> {
     let target = format!("{}:{}", connection.host, connection.port);
-    tokio::time::timeout(timeout, establish(connection))
+    tokio::time::timeout(timeout, establish(connection, notices))
         .await
         .unwrap_or_else(|_| {
             Err(PgError {
                 detail: format!("Timed out connecting to {target} after {timeout:?}"),
                 hint: Some("Check that the server is running and reachable from this machine.".into()),
+                code: None,
             })
         })
 }
 
-async fn establish(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
+// Drives the connection until it closes, passing its notices on when someone listens for them
+fn spawn_connection<S, T>(mut conn: tokio_postgres::Connection<S, T>, notices: Option<UnboundedSender<Notice>>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        while let Some(message) = std::future::poll_fn(|cx| conn.poll_message(cx)).await {
+            match message {
+                Ok(AsyncMessage::Notice(notice)) => {
+                    if let Some(sender) = &notices {
+                        let _ = sender.send(Notice {
+                            severity: notice.severity().to_string(),
+                            message: notice.message().to_string(),
+                            detail: notice.detail().map(String::from),
+                            hint: notice.hint().map(String::from),
+                        });
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("Connection error: {}", e);
+                    break;
+                }
+            }
+        }
+    });
+}
+
+async fn establish(
+    connection: ConnectionParams,
+    notices: Option<UnboundedSender<Notice>>,
+) -> Result<tokio_postgres::Client, PgError> {
     // Built field by field so empty passwords and values with spaces need no escaping
     let mut config = tokio_postgres::Config::new();
     config
@@ -547,14 +605,7 @@ async fn establish(connection: ConnectionParams) -> Result<tokio_postgres::Clien
         .connect(tls_connector()?)
         .await
         .map_err(|e| format_pg_error(&e))?;
-
-    // Spawn the connection handler
-    tokio::spawn(async move {
-        if let Err(e) = conn.await {
-            eprintln!("Connection error: {}", e);
-        }
-    });
-
+    spawn_connection(conn, notices);
     Ok(client)
 }
 
@@ -649,6 +700,7 @@ async fn update_rows(
                     rows.len()
                 ),
                 hint: Some("The row may have been changed or deleted. Re-run the query.".into()),
+                code: None,
             });
         }
 
@@ -811,6 +863,7 @@ fn spawn_error(bin: &str, e: std::io::Error) -> PgError {
         return PgError {
             detail: format!("{} was not found", bin),
             hint: Some("Install the PostgreSQL client tools and make sure they are on PATH.".into()),
+            code: None,
         };
     }
     PgError::new(format!("Failed to start {}: {}", bin, e))
@@ -859,7 +912,7 @@ async fn wait_child(bin: &str, mut child: Child, tail: VecDeque<String>) -> Resu
     }
     let detail = failure_detail(&tail);
     let hint = tls_hint(&detail).unwrap_or_else(|| format!("{} exited with {}", bin, status));
-    Err(PgError { detail, hint: Some(hint) })
+    Err(PgError { detail, hint: Some(hint), code: None })
 }
 
 async fn run_streaming(bin: &str, mut cmd: Command, on_log: &Channel<String>) -> Result<(), PgError> {
@@ -991,6 +1044,7 @@ async fn restore_backup(
         return Err(PgError {
             detail: format!("Backup file not found: {}", path),
             hint: Some("It may have been moved or deleted outside Puffin.".into()),
+            code: None,
         });
     }
 
@@ -1074,7 +1128,7 @@ mod tests {
             password: None,
             ssl: false,
         };
-        let error = connect_within(connection, Duration::from_millis(200)).await.err().unwrap();
+        let error = connect_within(connection, Duration::from_millis(200), None).await.err().unwrap();
         assert_eq!(error.detail, format!("Timed out connecting to 127.0.0.1:{port} after 200ms"));
     }
 

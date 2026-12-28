@@ -2,12 +2,19 @@
 import { onBeforeUnmount, provide, ref } from "vue"
 import { RESULT_EDITS_KEY } from "../../composables/useResultEdits"
 import { formatCellValue } from "../../helpers/cellHelpers"
-import type { ConsoleTab } from "../../stores/consoleStore"
+import { useConsoleStore, type ConsoleTab } from "../../stores/consoleStore"
 import type { CellValue } from "../../types"
 import ResultsPanel from "./ResultsPanel.vue"
 
 const { tab } = defineProps<{ tab: ConsoleTab }>()
-const { results, queryError, isExecuting, edits } = tab
+// Moving away from the shown result may discard its pending edits, which the page confirms first
+defineEmits<{
+  "append-sql": [sql: string]
+  "select-result": [id: number | null]
+  "close-result": [id: number]
+}>()
+const { results, queryError, isExecuting, edits, output, resultView, resultEntries, selectedResult, resultReadOnly } = tab
+const { setResultPinned } = useConsoleStore()
 provide(RESULT_EDITS_KEY, edits)
 
 const copyTooltip = ref<{ x: number; y: number } | null>(null)
@@ -29,7 +36,18 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :results="results"
     :error="queryError"
     :is-executing="isExecuting"
+    :view="resultView"
+    :output="output.entries.value"
+    :entries="resultEntries"
+    :selected="selectedResult"
+    :read-only-reason="resultReadOnly"
     @copy-cell="copyCell"
+    @update:view="(view) => { tab.resultView.value = view }"
+    @clear-output="output.clear()"
+    @append-sql="(sql) => $emit('append-sql', sql)"
+    @select-result="(id) => $emit('select-result', id)"
+    @pin-result="(id, pinned) => setResultPinned(tab, id, pinned)"
+    @close-result="(id) => $emit('close-result', id)"
   />
   <div
     v-if="copyTooltip"

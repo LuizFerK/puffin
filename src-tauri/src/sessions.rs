@@ -8,12 +8,12 @@ use std::{
 
 use serde::Serialize;
 use tauri::State;
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard, Notify};
+use tokio::sync::{mpsc::UnboundedReceiver, Mutex as AsyncMutex, MutexGuard, Notify};
 use tokio_postgres::{error::SqlState, CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::{
-    connect, format_pg_error, run_query, tls_connector, update_rows, ConnectionParams, PgError,
-    QueryResult, RowUpdate,
+    connect_session, format_pg_error, run_query, tls_connector, update_rows, ConnectionParams, Notice,
+    PgError, QueryResult, RowUpdate,
 };
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -30,6 +30,7 @@ struct Session {
     params: ConnectionParams,
     // Last status reported to the UI, so a dropped connection can tell whether work was lost
     status: TxStatus,
+    notices: UnboundedReceiver<Notice>,
 }
 
 #[derive(Default)]
@@ -59,11 +60,30 @@ pub(crate) struct SessionError {
     #[serde(flatten)]
     error: PgError,
     transaction: TxStatus,
+    notices: Vec<Notice>,
 }
 
 impl SessionError {
     fn new(error: PgError, transaction: TxStatus) -> Self {
-        SessionError { error, transaction }
+        SessionError { error, transaction, notices: Vec::new() }
+    }
+
+    fn settled(error: PgError, settled: Settled) -> Self {
+        SessionError { error, transaction: settled.transaction, notices: settled.notices }
+    }
+}
+
+// Where a command left the session
+#[derive(Serialize)]
+pub(crate) struct Settled {
+    transaction: TxStatus,
+    // What the server noticed or warned about while running it
+    notices: Vec<Notice>,
+}
+
+impl Settled {
+    fn idle() -> Self {
+        Settled { transaction: TxStatus::Idle, notices: Vec::new() }
     }
 }
 
@@ -72,6 +92,7 @@ fn lost_transaction() -> SessionError {
         PgError {
             detail: "The connection was lost, so the server rolled back the open transaction".into(),
             hint: Some("Run the transaction again from its BEGIN.".into()),
+            code: None,
         },
         TxStatus::Idle,
     )
@@ -105,14 +126,20 @@ async fn open<'a>(
         // Created before the stale token is cleared, so a cancel that finds no token still lands here
         let aborted = slot.abort_connect.notified();
         *slot.cancel.lock().unwrap() = None;
-        let client = tokio::select! {
-            client = connect(params.clone()) => client.map_err(|e| SessionError::new(e, TxStatus::Idle))?,
+        let (client, notices) = tokio::select! {
+            connected = connect_session(params.clone()) => {
+                connected.map_err(|e| SessionError::new(e, TxStatus::Idle))?
+            }
             () = aborted => {
-                return Err(SessionError::new(PgError::new("Connecting was cancelled"), TxStatus::Idle))
+                let error = PgError {
+                    code: Some(SqlState::QUERY_CANCELED.code().into()),
+                    ..PgError::new("Connecting was cancelled")
+                };
+                return Err(SessionError::new(error, TxStatus::Idle));
             }
         };
         *slot.cancel.lock().unwrap() = Some((client.cancel_token(), params.ssl));
-        *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle });
+        *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle, notices });
     }
     Ok(guard)
 }
@@ -136,26 +163,32 @@ async fn transaction_status(client: &Client) -> TxStatus {
     }
 }
 
-// Records the status after a command; a connection that dropped mid-transaction is reported as lost
-async fn settle(guard: &mut Option<Session>) -> Result<TxStatus, SessionError> {
+// Records the status after a command; a connection that dropped mid-transaction is reported as lost.
+// The connection queues a statement's notices before its response, so they are all in by now.
+async fn settle(guard: &mut Option<Session>) -> Result<Settled, SessionError> {
     let Some(session) = guard.as_mut() else {
-        return Ok(TxStatus::Idle);
+        return Ok(Settled::idle());
     };
     let status = transaction_status(&session.client).await;
+    let mut notices = Vec::new();
+    while let Ok(notice) = session.notices.try_recv() {
+        notices.push(notice);
+    }
     if session.client.is_closed() {
         let lost = session.status != TxStatus::Idle;
         *guard = None;
-        return if lost { Err(lost_transaction()) } else { Ok(TxStatus::Idle) };
+        return if lost { Err(lost_transaction()) } else { Ok(Settled { notices, ..Settled::idle() }) };
     }
     session.status = status;
-    Ok(status)
+    Ok(Settled { transaction: status, notices })
 }
 
 #[derive(Serialize)]
 pub(crate) struct ExecuteResult {
     #[serde(flatten)]
     result: QueryResult,
-    transaction: TxStatus,
+    #[serde(flatten)]
+    settled: Settled,
 }
 
 #[tauri::command]
@@ -171,17 +204,18 @@ pub(crate) async fn execute_query(
 async fn execute(slot: &Slot, connection: &ConnectionParams, sql: &str) -> Result<ExecuteResult, SessionError> {
     let mut guard = open(slot, connection).await?;
     let result = run_query(&guard.as_ref().unwrap().client, sql).await;
-    let transaction = settle(&mut guard).await?;
+    let settled = settle(&mut guard).await?;
     match result {
-        Ok(result) => Ok(ExecuteResult { result, transaction }),
-        Err(error) => Err(SessionError::new(error, transaction)),
+        Ok(result) => Ok(ExecuteResult { result, settled }),
+        Err(error) => Err(SessionError::settled(error, settled)),
     }
 }
 
 #[derive(Serialize)]
 pub(crate) struct AppliedEdits {
     rows: Vec<Vec<serde_json::Value>>,
-    transaction: TxStatus,
+    #[serde(flatten)]
+    settled: Settled,
 }
 
 const EDITS_SAVEPOINT: &str = "puffin_cell_edits";
@@ -229,10 +263,10 @@ async fn apply(
         .batch_execute(if rows.is_ok() { &end } else { &undo })
         .await
         .map_err(|e| format_pg_error(&e));
-    let transaction = settle(&mut guard).await?;
+    let settled = settle(&mut guard).await?;
     match (rows, ended) {
-        (Ok(rows), Ok(())) => Ok(AppliedEdits { rows, transaction }),
-        (Err(error), _) | (_, Err(error)) => Err(SessionError::new(error, transaction)),
+        (Ok(rows), Ok(())) => Ok(AppliedEdits { rows, settled }),
+        (Err(error), _) | (_, Err(error)) => Err(SessionError::settled(error, settled)),
     }
 }
 
@@ -241,11 +275,11 @@ pub(crate) async fn begin_transaction(
     sessions: State<'_, Sessions>,
     session_id: String,
     connection: ConnectionParams,
-) -> Result<TxStatus, SessionError> {
+) -> Result<Settled, SessionError> {
     begin(&sessions.slot(&session_id), &connection).await
 }
 
-async fn begin(slot: &Slot, connection: &ConnectionParams) -> Result<TxStatus, SessionError> {
+async fn begin(slot: &Slot, connection: &ConnectionParams) -> Result<Settled, SessionError> {
     let mut guard = open(slot, connection).await?;
     let begun = guard
         .as_ref()
@@ -254,8 +288,11 @@ async fn begin(slot: &Slot, connection: &ConnectionParams) -> Result<TxStatus, S
         .batch_execute("BEGIN")
         .await
         .map_err(|e| format_pg_error(&e));
-    let transaction = settle(&mut guard).await?;
-    begun.map(|()| transaction).map_err(|error| SessionError::new(error, transaction))
+    let settled = settle(&mut guard).await?;
+    match begun {
+        Ok(()) => Ok(settled),
+        Err(error) => Err(SessionError::settled(error, settled)),
+    }
 }
 
 #[tauri::command]
@@ -263,17 +300,17 @@ pub(crate) async fn end_transaction(
     sessions: State<'_, Sessions>,
     session_id: String,
     commit: bool,
-) -> Result<TxStatus, SessionError> {
+) -> Result<Settled, SessionError> {
     match sessions.existing(&session_id) {
         Some(slot) => end(&slot, commit).await,
-        None => Ok(TxStatus::Idle),
+        None => Ok(Settled::idle()),
     }
 }
 
-async fn end(slot: &Slot, commit: bool) -> Result<TxStatus, SessionError> {
+async fn end(slot: &Slot, commit: bool) -> Result<Settled, SessionError> {
     let mut guard = slot.session.lock().await;
     let Some(session) = guard.as_ref() else {
-        return Ok(TxStatus::Idle);
+        return Ok(Settled::idle());
     };
     // PostgreSQL turns COMMIT of a failed block into a silent ROLLBACK
     if commit && session.status == TxStatus::Failed {
@@ -287,8 +324,11 @@ async fn end(slot: &Slot, commit: bool) -> Result<TxStatus, SessionError> {
         .batch_execute(if commit { "COMMIT" } else { "ROLLBACK" })
         .await
         .map_err(|e| format_pg_error(&e));
-    let transaction = settle(&mut guard).await?;
-    ended.map(|()| transaction).map_err(|error| SessionError::new(error, transaction))
+    let settled = settle(&mut guard).await?;
+    match ended {
+        Ok(()) => Ok(settled),
+        Err(error) => Err(SessionError::settled(error, settled)),
+    }
 }
 
 #[tauri::command]
@@ -345,7 +385,7 @@ mod tests {
 
     async fn status(slot: &Slot, params: &ConnectionParams, sql: &str) -> TxStatus {
         match execute(slot, params, sql).await {
-            Ok(result) => result.transaction,
+            Ok(result) => result.settled.transaction,
             Err(error) => error.transaction,
         }
     }
@@ -384,6 +424,7 @@ mod tests {
         assert!(cancelled.is_ok());
         let error = connected.err().unwrap();
         assert_eq!(error.error.detail, "Connecting was cancelled");
+        assert_eq!(error.error.code.as_deref(), Some("57014"));
         assert_eq!(error.transaction, TxStatus::Idle);
     }
 
@@ -398,29 +439,29 @@ mod tests {
 
         assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
         let updated = execute(&tab, &p, "UPDATE puffin_tx SET v = 'b'").await.ok().unwrap();
-        assert_eq!((updated.result.row_count, updated.transaction), (1, TxStatus::Active));
+        assert_eq!((updated.result.row_count, updated.settled.transaction), (1, TxStatus::Active));
         assert_eq!(value(&tab, &p).await, json!("b"));
         assert_eq!(value(&other, &p).await, json!("a"));
 
         // Cell edits join the open transaction through a savepoint instead of committing it
         let applied = apply(&tab, &p, &[edit("c")]).await.ok().unwrap();
-        assert_eq!(applied.transaction, TxStatus::Active);
+        assert_eq!(applied.settled.transaction, TxStatus::Active);
         assert_eq!(applied.rows, vec![vec![json!("c")]]);
         assert_eq!(value(&other, &p).await, json!("a"));
 
         assert_eq!(status(&tab, &p, "SELECT 1/0").await, TxStatus::Failed);
         assert_eq!(apply(&tab, &p, &[edit("x")]).await.err().unwrap().transaction, TxStatus::Failed);
         assert_eq!(end(&tab, true).await.err().unwrap().transaction, TxStatus::Failed);
-        assert_eq!(end(&tab, false).await.ok(), Some(TxStatus::Idle));
+        assert_eq!(end(&tab, false).await.ok().map(|s| s.transaction), Some(TxStatus::Idle));
         assert_eq!(value(&other, &p).await, json!("a"));
 
-        assert_eq!(begin(&tab, &p).await.ok(), Some(TxStatus::Active));
+        assert_eq!(begin(&tab, &p).await.ok().map(|s| s.transaction), Some(TxStatus::Active));
         assert_eq!(status(&tab, &p, "UPDATE puffin_tx SET v = 'd'").await, TxStatus::Active);
-        assert_eq!(end(&tab, true).await.ok(), Some(TxStatus::Idle));
+        assert_eq!(end(&tab, true).await.ok().map(|s| s.transaction), Some(TxStatus::Idle));
         assert_eq!(value(&other, &p).await, json!("d"));
 
         // Outside a transaction an edit commits on its own
-        assert_eq!(apply(&tab, &p, &[edit("e")]).await.ok().unwrap().transaction, TxStatus::Idle);
+        assert_eq!(apply(&tab, &p, &[edit("e")]).await.ok().unwrap().settled.transaction, TxStatus::Idle);
         assert_eq!(value(&other, &p).await, json!("e"));
 
         // A dropped connection reports the lost transaction once, then reconnects
@@ -438,7 +479,18 @@ mod tests {
             cancel(&tab).await
         });
         assert!(cancelled.is_ok());
-        assert!(slept.err().unwrap().error.detail.contains("canceling statement"));
+        let slept = slept.err().unwrap().error;
+        assert!(slept.detail.contains("canceling statement"));
+        assert_eq!(slept.code.as_deref(), Some("57014"));
+
+        // Each command returns the notices and warnings the server sent while running it, and only those
+        let raised = execute(&tab, &p, "DO $$ BEGIN RAISE NOTICE 'hello'; END $$").await.ok().unwrap();
+        let notices: Vec<_> = raised.settled.notices.iter().map(|n| (n.severity.as_str(), n.message.as_str())).collect();
+        assert_eq!(notices, vec![("NOTICE", "hello")]);
+        assert!(execute(&tab, &p, "SELECT 1").await.ok().unwrap().settled.notices.is_empty());
+        let warned = execute(&tab, &p, "COMMIT").await.ok().unwrap().settled.notices;
+        assert_eq!(warned[0].severity, "WARNING");
+        assert!(warned[0].message.contains("no transaction in progress"), "{}", warned[0].message);
 
         assert_eq!(status(&tab, &p, "DROP TABLE puffin_tx").await, TxStatus::Idle);
     }

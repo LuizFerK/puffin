@@ -4,6 +4,7 @@ import Button from "../components/Button.vue"
 import Select from "../components/Select.vue"
 import Modal from "../components/Modal.vue"
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue"
+import Tabs from "../components/Tabs.vue"
 import QueryEditor, { type ConsoleExCommand } from "../components/console/QueryEditor.vue"
 import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
 import { useQueryStore } from "../stores/queryStore"
@@ -15,9 +16,10 @@ import { destructiveStatement } from "../sql/completion"
 
 const {
   tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
-  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText,
+  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText, setTabSavedQuery,
   resolveConnectTarget,
   executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
+  selectResult, closeResult,
 } = useConsoleStore()
 const { groupedConnections, colorOf } = useConnectionStore()
 const connectionOptions = computed(() => [
@@ -26,7 +28,7 @@ const connectionOptions = computed(() => [
     ([group, entries]) => entries.map(conn => ({ value: conn.id, label: conn.name, group, color: colorOf(conn) })),
   ),
 ])
-const { addQuery, formatQuery } = useQueryStore()
+const { savedQueries, loadQueries, addQuery, updateQuery, formatQuery } = useQueryStore()
 const tabIds = computed(() => tabs.value.map((tab) => tab.id))
 
 const databaseOptions = computed(() => {
@@ -115,6 +117,26 @@ function requestClose(tab: ConsoleTab) {
   confirmDiscard(tab, "Closing this tab", true, (confirmed) => closeTab(tab, confirmed))
 }
 
+function requestSelectResult(tab: ConsoleTab, id: number | null) {
+  if (id === tab.selectedResultId.value) return selectResult(tab, id)
+  confirmDiscard(tab, "Switching results", false, (confirmed) => selectResult(tab, id, confirmed))
+}
+
+function requestCloseResult(tab: ConsoleTab, id: number) {
+  if (id !== tab.selectedResultId.value) return closeResult(tab, id)
+  confirmDiscard(tab, "Closing this result", false, (confirmed) => closeResult(tab, id, confirmed))
+}
+
+const tabItems = computed(() => tabs.value.map((tab) => ({
+  id: tab.id, tab, title: connectionName(tab),
+  closable: true, closeDisabled: tab.isBusy.value, closeLabel: `Close query ${tab.number}`,
+})))
+
+function requestCloseById(id: string | number) {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (tab) requestClose(tab)
+}
+
 function changeConnection(value: string | number, tab: ConsoleTab) {
   const id = String(value) || null
   if (id === tab.connectionId.value) return
@@ -168,11 +190,13 @@ const exCommands: ConsoleExCommand[] = [
   { name: "rollback", prefix: "roll", run: (id) => transactionFromVim(id, "rollback") },
 ]
 
-function requestExecute(id: string, sql?: string) {
+// Runs `queries` in order, or the whole editor text without them
+function requestExecute(id: string, queries?: string[]) {
   const tab = tabs.value.find((entry) => entry.id === id)
-  if (!tab || tab.isBusy.value) return
-  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, sql, confirmed) })
-  const verb = confirmDestructive.value ? destructiveStatement(sql || tab.queryText.value) : null
+  if (!tab || tab.isBusy.value || queries?.length === 0) return
+  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, queries, confirmed) })
+  const verb = !confirmDestructive.value ? null
+    : queries ? queries.map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
   if (!verb) return run()
   destructiveRun.value = verb === "TRUNCATE"
     ? { title: "Run TRUNCATE?", message: "TRUNCATE removes every row from the table.", run }
@@ -198,19 +222,48 @@ watch([activeTab, () => activeTab.value?.queryText.value], () => { formatError.v
 
 const tabToSave = shallowRef<ConsoleTab | null>(null)
 const saveName = ref("")
+// The Collection entry to overwrite, or "new" to add one
+const saveTarget = ref<number | "new">("new")
 const collectionError = ref("")
 
-async function saveToCollection() {
+const saveTargetOptions = computed(() => [
+  { value: "new", label: "New query" },
+  ...savedQueries.value.map((query) => ({ value: query.id, label: query.name, group: "Overwrite a saved query:" })),
+])
+const overwritten = computed(() => savedQueries.value.find((query) => query.id === saveTarget.value))
+
+async function openSaveModal(tab: ConsoleTab) {
+  collectionError.value = ""
+  await loadQueries()
+  // The tab's entry may have been deleted since it was opened or saved
+  const linked = savedQueries.value.find((query) => query.id === tab.savedQueryId.value)
+  saveTarget.value = linked?.id ?? "new"
+  saveName.value = linked?.name ?? ""
+  tabToSave.value = tab
+}
+
+function selectSaveTarget(value: string | number) {
+  saveTarget.value = value === "new" ? "new" : Number(value)
+  if (overwritten.value) saveName.value = overwritten.value.name
+}
+
+async function saveToCollection(asNew = false) {
   const tab = tabToSave.value
   const name = saveName.value.trim()
   if (!tab || !name) return
   const conn = tab.connection.value
+  const query = {
+    name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
+    date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
+  }
   collectionError.value = ""
   try {
-    await addQuery({
-      name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
-      date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
-    })
+    const target = asNew ? undefined : overwritten.value?.id
+    if (target === undefined) setTabSavedQuery(tab, await addQuery(query))
+    else {
+      await updateQuery(target, query)
+      setTabSavedQuery(tab, target)
+    }
     tabToSave.value = null
     saveName.value = ""
   } catch (error) {
@@ -254,44 +307,25 @@ function connectionName(tab: ConsoleTab) {
     <template v-else-if="activeTab">
       <!-- Tabs -->
       <div flex items-center gap-1 px-2 border-b border-gray-800 bg-gray="900/40" shrink-0>
-        <div flex flex-1 min-w-0 items-center overflow-x-auto role="tablist" aria-label="Console tabs">
-          <div
-            v-for="tab in tabs"
-            :key="tab.id"
-            class="group flex shrink-0 items-center gap-1 h-9 pl-3 pr-1.5 border-b-2 text-xs transition-colors"
-            :class="tab === activeTab
-              ? 'border-emerald-500 bg-gray-950 text-gray-200'
-              : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-white/5'"
-          >
-            <button
-              type="button" role="tab" flex items-center gap-2 h-full
-              :aria-selected="tab === activeTab"
-              :title="connectionName(tab)"
-              @click="selectTab(tab.id)"
-            >
-              <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
-              Query {{ tab.number }}
-              <span
-                v-if="hasOpenTransaction(tab)"
-                text="[10px]" font-semibold
-                :class="tab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
-                title="Open transaction"
-              >TX</span>
-              <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
-            </button>
-            <button
-              type="button"
-              class="p-0.5 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10 focus:opacity-100 disabled:opacity-0!"
-              :class="tab === activeTab ? '' : 'opacity-0 group-hover:opacity-100'"
-              :aria-label="`Close query ${tab.number}`"
-              :disabled="tab.isBusy.value"
-              @click="requestClose(tab)"
-            >
-              <span i-lucide-x block text-xs />
-            </button>
-          </div>
-          <Button size="sm" icon="i-lucide-plus" title="New tab" aria-label="New tab" ml-1 @click="openTab()" />
-        </div>
+        <Tabs
+          class="flex-1" label="Console tabs" :items="tabItems" :active="activeTab.id"
+          @select="(id) => selectTab(String(id))" @close="requestCloseById"
+        >
+          <template #tab="{ item: { tab } }">
+            <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
+            Query {{ tab.number }}
+            <span
+              v-if="hasOpenTransaction(tab)"
+              text="[10px]" font-semibold
+              :class="tab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
+              title="Open transaction"
+            >TX</span>
+            <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
+          </template>
+          <template #end>
+            <Button size="sm" icon="i-lucide-plus" title="New tab" aria-label="New tab" ml-1 @click="openTab()" />
+          </template>
+        </Tabs>
         <Button
           v-if="closedTabs.length" size="sm" icon="i-lucide-history" title="Closed tabs" aria-label="Closed tabs"
           @click="openClosedMenu"
@@ -303,7 +337,7 @@ function connectionName(tab: ConsoleTab) {
         <Button
           icon="i-lucide-play" variant="primary"
           :disabled="activeTab.isBusy.value"
-          @click="requestExecute(activeTab.id, editorRef?.getQueryAtCursor() ?? undefined)"
+          @click="requestExecute(activeTab.id, editorRef?.getQueriesToRun())"
         >{{ activeTab.isExecuting.value ? "Running..." : "Execute" }}</Button>
         <Button
           v-if="activeTab.isExecuting.value" size="sm" variant="danger" icon="i-lucide-square"
@@ -372,7 +406,7 @@ function connectionName(tab: ConsoleTab) {
         </div>
         <div flex items-center text-gray-400>
           <Button icon="i-lucide-pencil-ruler" variant="secondary" title="Format SQL" @click="onFormatQuery(activeTab.id)" />
-          <Button icon="i-lucide-bookmark" variant="secondary" title="Save to Collection" @click="tabToSave = activeTab" />
+          <Button icon="i-lucide-bookmark" variant="secondary" title="Save to Collection" @click="activeTab && openSaveModal(activeTab)" />
         </div>
       </div>
 
@@ -381,11 +415,16 @@ function connectionName(tab: ConsoleTab) {
         ref="editorRef"
         :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
         :schema="activeTab.schema.value" :height="editorHeight"
-        :ex-commands="exCommands"
+        :ex-commands="exCommands" :runs="activeTab.lastRuns.value"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
-      <ConsoleTabResults :key="activeTab.id" :tab="activeTab" />
+      <ConsoleTabResults
+        :key="activeTab.id" :tab="activeTab"
+        @append-sql="(sql) => editorRef?.appendText(sql)"
+        @select-result="(id) => requestSelectResult(activeTab!, id)"
+        @close-result="(id) => requestCloseResult(activeTab!, id)"
+      />
     </template>
 
     <ContextMenu
@@ -413,18 +452,32 @@ function connectionName(tab: ConsoleTab) {
     </Modal>
 
     <Modal :open="Boolean(tabToSave)" title="Save to Collection" @close="tabToSave = null">
-      <label flex flex-col gap-2 text-sm text-gray-400>
-        Query Name
-        <input
-          v-model="saveName" type="text" placeholder="e.g. All users"
-          bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
-          @keyup.enter="saveToCollection"
-        />
-      </label>
+      <div flex flex-col gap-4 text-sm text-gray-400>
+        <div flex flex-col gap-2>
+          Save As
+          <Select
+            :model-value="saveTarget" :options="saveTargetOptions" aria-label="Save as"
+            @update:model-value="selectSaveTarget"
+          />
+        </div>
+        <label flex flex-col gap-2>
+          Query Name
+          <input
+            v-model="saveName" type="text" placeholder="e.g. All users"
+            bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
+            @keyup.enter="saveToCollection()"
+          />
+        </label>
+        <p v-if="overwritten" text-xs text-gray-500>
+          Replaces the saved SQL, connection and database of
+          <span font-semibold text-gray-300>{{ overwritten.name }}</span>.
+        </p>
+      </div>
       <p v-if="collectionError" text-red-400 text-sm mt-2>{{ collectionError }}</p>
       <template #footer>
         <Button variant="secondary" @click="tabToSave = null">Cancel</Button>
-        <Button variant="primary" @click="saveToCollection">Save</Button>
+        <Button v-if="overwritten" variant="secondary" @click="saveToCollection(true)">Save as New</Button>
+        <Button variant="primary" @click="saveToCollection()">{{ overwritten ? "Overwrite" : "Save" }}</Button>
       </template>
     </Modal>
   </div>
