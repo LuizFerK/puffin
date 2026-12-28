@@ -101,7 +101,9 @@ function cancelForm() {
           >
             Database Connections
           </h1>
-          <p text-sm text-gray-500>Manage your PostgreSQL connections</p>
+          <p text-sm text-gray-500>
+            Manage your PostgreSQL connections. The selected one is the default for new console tabs.
+          </p>
         </div>
         <Button
           v-if="!isFormVisible"

@@ -29,6 +29,9 @@ defineEmits<{
     items-center
     gap-4
     @click="$emit('select')"
+    :title="isActive
+      ? 'Default connection for new console tabs'
+      : 'Make this the default connection for new console tabs. Open tabs keep their own connection.'"
     :class="{
       'ml-4': indented,
       'bg-emerald-500/5 border-emerald-500/30 shadow-[0_0_15px_rgba(16,185,129,0.05)]':
@@ -76,6 +79,7 @@ defineEmits<{
           @click.stop="$emit('delete')"
         />
       </div>
+      <span v-if="isActive" text-xs text-emerald-500>Default</span>
       <div
         transition-colors
         :class="
