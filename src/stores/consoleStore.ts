@@ -134,12 +134,13 @@ export interface ResultEntry {
   pinned: boolean
 }
 
-// Keeps every pinned result, the shown one and the most recent others.
-// A result without rows (an UPDATE, a SET) is only kept while it is the newest: Output already logs it.
+// Keeps every pinned result, the shown one and the most recent others with rows.
+// A result without rows (an UPDATE, a SET) is only kept while it is the newest, without taking the place
+// of one with rows: Output already logs it.
 function pruneResults(entries: ResultEntry[], shownId: number | null) {
   const newest = entries[entries.length - 1]
-  const recent = entries.filter((entry) => !entry.pinned && (entry === newest || entry.result.columns?.length))
-  const kept = new Set(recent.slice(-MAX_RECENT_RESULTS))
+  const withRows = entries.filter((entry) => !entry.pinned && entry.result.columns?.length)
+  const kept = new Set([...withRows.slice(-MAX_RECENT_RESULTS), newest])
   return entries.filter((entry) => entry.pinned || entry.id === shownId || kept.has(entry))
 }
 
@@ -227,6 +228,10 @@ function createTab(draft: Draft) {
       selectedResultId.value = id
       resultEntries.value = pruneResults([...resultEntries.value, { ...entry, id, pinned: false }], id)
     }
+    // After a rollback no kept result is known to match the database, so none stays editable
+    function invalidateResults() {
+      latestResultId.value = null
+    }
     // A new target needs a new session; callers confirm first when that drops an open transaction
     watch(params, () => {
       clearResult()
@@ -240,7 +245,7 @@ function createTab(draft: Draft) {
 
     return {
       id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
-      results, resultEntries, selectedResultId, selectedResult, resultReadOnly, addResult,
+      results, resultEntries, selectedResultId, selectedResult, resultReadOnly, addResult, invalidateResults,
       queryError, isExecuting, lastRuns, isChangingTransaction, transaction, edits, isBusy, clearResult,
       output, resultView, record,
       dispose: () => scope.stop(),
@@ -648,6 +653,7 @@ async function changeTransaction(
     if (tab.params.value !== params) return
     tab.record({ kind: "command", text: command, sql: command, command, notices }, transaction, command === "COMMIT")
     if (command === "COMMIT") refreshSchema(connection, params)
+    if (command === "ROLLBACK") tab.invalidateResults()
   } catch (e) {
     if (tab.params.value !== params) return
     const error = toPgError(e)

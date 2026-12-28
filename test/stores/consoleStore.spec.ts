@@ -597,6 +597,31 @@ describe("kept results", () => {
     expect(kept()).not.toContain("SELECT 0")
   })
 
+  it("doesn't let the newest result without rows push out one with rows", async () => {
+    const { MAX_RECENT_RESULTS } = await import("../../src/stores/consoleStore")
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    for (let i = 1; i <= MAX_RECENT_RESULTS; i++) await run(store, `SELECT ${i}`)
+    await run(store, "UPDATE t SET a = 1", command)
+    expect(tab.resultEntries.value.map((entry) => entry.sql)).toEqual([
+      ...Array.from({ length: MAX_RECENT_RESULTS }, (_, i) => `SELECT ${i + 1}`), "UPDATE t SET a = 1",
+    ])
+  })
+
+  it("makes kept results read-only after a rollback", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    await run(store, "BEGIN", { ...command, transaction: "active" })
+    await run(store, "SELECT 'inside'", { ...rowsOf("inside"), transaction: "active" })
+    expect(tab.resultReadOnly.value).toBeNull()
+    invoke.mockResolvedValueOnce({ transaction: "idle", notices: [] })
+    await store.endTransaction(tab, false)
+    expect(tab.results.value?.rows).toEqual([["inside"]])
+    expect(tab.resultReadOnly.value).toContain("Read-only")
+  })
+
   it("keeps an Analyze in the history as the statement it measured, not as a runnable EXPLAIN ANALYZE", async () => {
     const store = await importStore()
     await store.loadWorkspace()
