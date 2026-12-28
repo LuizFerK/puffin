@@ -41,8 +41,11 @@ const databaseOptions = computed(() => {
   return names.map((name) => ({ value: name, label: name }))
 })
 
-watch(() => activeTab.value?.params.value, () => {
-  if (activeTab.value) loadCatalog(activeTab.value)
+// The schema is read again on opening the console and when a tab changes target, so changes made
+// elsewhere show up; moving between tabs reuses what was already read
+watch(() => [activeTab.value, activeTab.value?.params.value] as const, (current, previous) => {
+  const [tab] = current
+  if (tab) loadCatalog(tab, !previous || previous[0] === tab)
 }, { immediate: true })
 
 const setAsideAt = ref("")

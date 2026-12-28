@@ -495,12 +495,13 @@ function resolveConnectTarget(tab: Tab, target: string): ConnectTarget {
   return { error: `No connection or database matches "${text}"` }
 }
 
-// Fetches what the editor and the database picker need for the tab's current target
-function loadCatalog(tab: Tab) {
+// Fetches what the editor and the database picker need for the tab's current target. The schema is
+// cached, so `refresh` reads it again to pick up changes made outside the console.
+function loadCatalog(tab: Tab, refresh = false) {
   const conn = tab.connection.value
   const params = tab.params.value
   if (!conn || !params) return
-  void schemas.fetch(conn.id, schemaKey(conn.id, params.database), params)
+  void schemas.fetch(conn.id, schemaKey(conn.id, params.database), params, refresh)
   void databaseLists.fetch(conn.id, conn.id, toConnectionParams(conn))
 }
 
@@ -606,7 +607,7 @@ async function runStatement(
         shownRows: result.columns?.length && result.rows.length < result.row_count ? result.rows.length : undefined,
       }, transaction, COMMITS.has(command))
       // The schema is read over another connection, which only sees DDL once it commits
-      if (changesSchema(ran) && transaction === "idle") refreshSchema(connection, params)
+      if ((changesSchema(ran) || COMMITS.has(command)) && transaction === "idle") refreshSchema(connection, params)
     }
     return true
   } catch (e) {
