@@ -14,6 +14,10 @@ const props = defineProps<{
   disabled?: boolean
   ariaLabel?: string
   compact?: boolean
+  // Borderless trigger, for selects that sit inside a group that draws the border
+  ghost?: boolean
+  // Leaves the arrow out, e.g. for the first of two selects that read as one control
+  noChevron?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,7 +50,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 </script>
 
 <template>
-  <div ref="selectRef" class="select-root" :class="{ 'select--compact': compact }" relative>
+  <div ref="selectRef" class="select-root" :class="{ 'select--compact': compact, 'select--ghost': ghost }" relative>
     <!-- Trigger -->
     <button
       @click="toggle"
@@ -56,14 +60,14 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
       class="select-trigger disabled:opacity-50"
       :class="{ 'select-trigger--open': isOpen }"
     >
-      <span flex items-center gap-2 text-sm>
+      <span class="select-label">
         <span v-if="selectedOption()?.color" class="select-dot" :style="{ background: selectedOption()?.color }" />
         {{ selectedLabel() }}
       </span>
       <div
+        v-if="!noChevron"
         i-lucide-chevron-down
-        text-gray-500
-        text-xs
+        class="select-chevron"
         transition-transform
         duration-150
         :class="{ 'rotate-180': isOpen }"
@@ -89,7 +93,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
             <div
               v-if="opt.value === modelValue"
               i-lucide-check
-              text-emerald-500
+              text-emerald-400
               text-xs
             ></div>
           </button>
@@ -108,11 +112,13 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
-  background: rgba(31, 41, 55, 0.5);
-  border: 1px solid #374151;
-  border-radius: 8px;
-  color: #d1d5db;
+  height: 32px;
+  padding: 0 10px;
+  background: rgb(var(--pf-bg));
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 7px;
+  color: rgb(var(--pf-text));
+  font: inherit;
   cursor: pointer;
   outline: none;
   transition:
@@ -122,30 +128,35 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   justify-content: space-between;
 }
 
+.select-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.select-chevron {
+  width: 13px;
+  height: 13px;
+  color: rgb(var(--pf-faint));
+  flex-shrink: 0;
+}
+
 .select-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 9999px;
   flex-shrink: 0;
 }
 
-.select-group {
-  border-top: 1px solid #2d3548;
-  margin-top: 4px;
-  padding: 6px 12px 3px;
-  color: #9ca3af;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-}
-
 .select-trigger:hover {
-  border-color: #4b5563;
-  background: rgba(31, 41, 55, 0.8);
+  border-color: rgb(var(--pf-edge-strong));
+  background: rgb(var(--pf-well));
 }
 
 .select-trigger--open {
-  border-color: rgba(16, 185, 129, 0.5);
+  border-color: rgb(var(--pf-accent-bright) / 0.45);
 }
 
 .select-dropdown {
@@ -153,46 +164,25 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   top: calc(100% + 4px);
   right: 0;
   min-width: 100%;
-  background: #1a1f2e;
-  border: 1px solid #2d3548;
-  border-radius: 10px;
+  background: rgb(var(--pf-raised));
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 8px;
   padding: 4px;
   z-index: 50;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
   max-height: min(20rem, 65vh);
   overflow-y: auto;
 }
 
-.select--compact .select-trigger {
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  min-width: 0;
-}
-
-.select--compact .select-trigger > span {
-  gap: 6px;
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.select--compact .select-option {
-  padding: 5px 8px;
-  font-size: 12px;
-}
-
-.select--compact .select-group {
-  padding: 5px 8px 2px;
+.select-group {
+  border-top: 1px solid rgb(var(--pf-divider));
+  margin-top: 4px;
+  padding: 7px 10px 3px;
+  color: rgb(var(--pf-faint));
   font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
 }
-
-.select--compact .select-dot {
-  width: 6px;
-  height: 6px;
-}
-
 
 .select-option {
   display: flex;
@@ -200,12 +190,13 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 7px 10px;
   background: transparent;
   border: none;
-  border-radius: 6px;
-  color: #9ca3af;
-  font-size: 13px;
+  border-radius: 5px;
+  color: rgb(var(--pf-soft));
+  font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
   transition:
     background-color 0.1s ease,
@@ -215,12 +206,45 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 }
 
 .select-option:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #e5e7eb;
+  background: rgb(var(--pf-hover));
+  color: rgb(var(--pf-strong));
 }
 
 .select-option--active {
-  color: #d1d5db;
+  color: rgb(var(--pf-strong));
+}
+
+.select--ghost .select-trigger {
+  background: transparent;
+  border-color: transparent;
+}
+
+.select--ghost .select-trigger:hover {
+  background: rgb(var(--pf-overlay) / 0.04);
+  border-color: transparent;
+}
+
+.select--compact .select-trigger {
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.select--compact .select-label {
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.select--compact .select-option {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.select--compact .select-group {
+  padding: 6px 9px 2px;
+  font-size: 11px;
 }
 
 /* Transition */

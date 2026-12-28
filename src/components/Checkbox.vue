@@ -16,7 +16,7 @@ const model = defineModel<boolean>({ required: true })
   appearance: none;
   width: 16px;
   height: 16px;
-  border: 1px solid #374151;
+  border: 1px solid rgb(var(--pf-edge-strong));
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
@@ -26,8 +26,8 @@ const model = defineModel<boolean>({ required: true })
 }
 
 .checkbox:checked {
-  background: rgba(16, 185, 129, 0.15);
-  border-color: rgba(16, 185, 129, 0.5);
+  background: rgb(var(--pf-accent) / 0.15);
+  border-color: rgb(var(--pf-accent) / 0.5);
 }
 
 .checkbox:checked::after {
@@ -37,12 +37,12 @@ const model = defineModel<boolean>({ required: true })
   top: 1px;
   width: 5px;
   height: 9px;
-  border: solid #10b981;
+  border: solid rgb(var(--pf-accent));
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
 
 .checkbox:hover {
-  border-color: #4b5563;
+  border-color: rgb(var(--pf-dim));
 }
 </style>

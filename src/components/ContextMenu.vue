@@ -95,9 +95,9 @@ onBeforeUnmount(() => {
           :disabled="item.disabled"
           @click="select(item)"
         >
-          <div
-            text-sm shrink-0
-            :class="item.checked === undefined ? item.icon : item.checked ? 'i-lucide-square-check text-emerald-400' : 'i-lucide-square text-gray-500'"
+          <div class="text-[14px]"
+             shrink-0 text-pf-muted
+            :class="item.checked === undefined ? item.icon : item.checked ? 'i-lucide-square-check !text-emerald-400' : 'i-lucide-square'"
           ></div>
           <!-- With a hint the label stays by its icon and the hint takes the right edge -->
           <span :class="item.hint ? 'flex-1 text-left' : ''">{{ item.label }}</span>
@@ -113,14 +113,11 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 50;
   min-width: 140px;
-  /* Results panel background (gray-950), slightly see-through */
-  background: rgba(3, 7, 18, 0.95);
-  border: 1px solid #2d3548;
-  border-radius: 10px;
+  background: rgb(var(--pf-raised));
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 8px;
   padding: 4px;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 .context-menu-item {
@@ -129,12 +126,13 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 6px 9px;
   background: transparent;
   border: none;
-  border-radius: 6px;
-  color: #fff;
-  font-size: 13px;
+  border-radius: 5px;
+  color: rgb(var(--pf-text));
+  font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
   white-space: nowrap;
   outline: none;
@@ -144,22 +142,23 @@ onBeforeUnmount(() => {
 }
 
 .context-menu-item:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--pf-hover));
+  color: rgb(var(--pf-title));
 }
 
 .context-menu-separator {
   height: 1px;
   margin: 4px 6px;
-  background: #2d3548;
+  background: rgb(var(--pf-divider));
 }
 
 .context-menu-hint {
-  color: #6b7280;
-  font-size: 12px;
+  color: rgb(var(--pf-faint));
+  font-size: 11.5px;
 }
 
 .context-menu-item:disabled {
-  color: #6b7280;
+  color: rgb(var(--pf-dim));
   cursor: default;
 }
 </style>

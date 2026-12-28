@@ -46,13 +46,16 @@ const focusableId = computed(() =>
   props.items.some((item) => item.id === props.active) ? props.active : props.items[0]?.id,
 )
 
+// md: folder tabs, the active one raised onto the panel below; sm: underlined tabs
 function itemClass(active: boolean) {
   if (md.value) {
     return active
-      ? "h-9 pl-3 pr-1.5 border-emerald-500 bg-gray-950 text-gray-200"
-      : "h-9 pl-3 pr-1.5 border-transparent text-gray-500 hover:text-gray-300 hover:bg-white/5"
+      ? "relative z-1 h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-solid border-pf-line bg-pf-surface text-pf-strong font-medium"
+      : "h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-solid border-transparent text-pf-muted hover:text-pf-text hover:bg-pf-hover/60"
   }
-  return active ? "px-2 font-medium border-emerald-500 text-gray-200" : "px-2 font-medium border-transparent text-gray-500 hover:text-gray-300"
+  return active
+    ? "h-8 px-3 gap-[7px] border-b-2 border-solid border-emerald-400 text-pf-strong font-medium"
+    : "h-8 px-3 gap-[7px] border-b-2 border-solid border-transparent text-pf-muted hover:text-pf-text"
 }
 
 function close(item: T) {
@@ -86,19 +89,19 @@ function onKeydown(e: KeyboardEvent, index: number) {
 </script>
 
 <template>
-  <div flex min-w-0 overflow-x-auto :class="md ? 'items-center' : 'self-stretch'">
-    <div ref="list" flex :class="md ? 'items-center' : 'self-stretch'" role="tablist" :aria-label="label">
+  <div flex items-end min-w-0 overflow-x-auto self-stretch>
+    <div ref="list" flex items-end self-stretch :class="md ? 'gap-0.5' : 'gap-1'" role="tablist" :aria-label="label">
       <div
         v-for="(item, index) in items"
         :key="item.id"
-        class="group flex shrink-0 items-center gap-1 border-b-2 text-xs transition-colors"
+        class="group flex shrink-0 items-center transition-colors"
         :class="itemClass(item.id === active)"
         @mousedown.middle.prevent="onMiddleDown(item)"
         @mouseup.middle="onMiddleUp(item)"
       >
         <button
           type="button" role="tab" flex items-center h-full cursor-pointer
-          :class="md ? 'gap-2' : 'gap-1.5'"
+          :class="md ? 'gap-2' : 'gap-[7px]'"
           :aria-selected="item.id === active"
           :tabindex="item.id === focusableId ? 0 : -1"
           :title="item.title"
@@ -111,14 +114,14 @@ function onKeydown(e: KeyboardEvent, index: number) {
         <button
           v-if="item.closable"
           type="button" tabindex="-1"
-          class="p-0.5 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10 cursor-pointer disabled:opacity-0!"
+          class="grid place-items-center p-0.5 rounded text-pf-faint hover:text-pf-strong hover:bg-pf-overlay/8 cursor-pointer disabled:opacity-0!"
           :class="item.id === active ? '' : 'opacity-0 group-hover:opacity-100'"
           :aria-label="item.closeLabel ?? 'Close tab'"
           :title="item.closeLabel"
           :disabled="item.closeDisabled"
           @click="close(item)"
         >
-          <span i-lucide-x block :class="md ? 'text-xs' : 'text-[10px]'" />
+          <span i-lucide-x block :class="md ? 'text-[13px]' : 'text-[11px]'" />
         </button>
       </div>
     </div>

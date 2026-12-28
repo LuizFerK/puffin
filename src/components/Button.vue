@@ -23,7 +23,7 @@ const buttonClass = computed(() => {
   if (props.variant === "ghost-danger") {
     return "bg-transparent text-gray-400 hover:text-red-400 hover:bg-red-500/10"
   }
-  return "bg-transparent text-gray-400 hover:text-gray-200 hover:bg-white/5"
+  return "bg-transparent text-gray-400 hover:text-gray-200 hover:bg-pf-overlay/5"
 })
 
 const sizeClass = computed(() => (props.size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-2 text-sm"))
