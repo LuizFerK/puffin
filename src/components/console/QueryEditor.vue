@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, toRef, watch } from "vue"
 import * as monaco from "monaco-editor"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
 import jsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker"
+import { conf as sqlConf, language as sqlLanguage } from "monaco-editor/esm/vs/basic-languages/sql/sql.js"
 import type { DatabaseSchema, QueryRun } from "../../types"
 import { useQuerySelector } from "../../composables/useQuerySelector"
 import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
@@ -17,6 +18,11 @@ self.MonacoEnvironment = {
     return label === "json" ? new jsonWorker() : new editorWorker()
   },
 }
+
+// Monaco loads the SQL tokenizer lazily; a model created before it arrives (the first tab on startup) could stay
+// uncolored, so the tokenizer is registered up front, before any model exists
+monaco.languages.setMonarchTokensProvider("sql", sqlLanguage)
+monaco.languages.setLanguageConfiguration("sql", sqlConf)
 
 // A vim ex command run against the current tab; `prefix` is its shortest accepted abbreviation
 export interface ConsoleExCommand {
