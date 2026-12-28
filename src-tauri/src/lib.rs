@@ -1,9 +1,8 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -1132,6 +1131,15 @@ mod tests {
         };
         let error = connect_within(connection, Duration::from_millis(200), None).await.err().unwrap();
         assert_eq!(error.detail, format!("Timed out connecting to 127.0.0.1:{port} after 200ms"));
+    }
+
+    #[test]
+    fn passwords_round_trip_with_a_fresh_nonce_each_time() {
+        let first = encrypt_password("s3cret".into()).unwrap();
+        let second = encrypt_password("s3cret".into()).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(decrypt_password(first).unwrap(), "s3cret");
+        assert_eq!(decrypt_password(second).unwrap(), "s3cret");
     }
 
     #[test]

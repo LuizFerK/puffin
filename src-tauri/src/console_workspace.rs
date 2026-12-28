@@ -4,7 +4,6 @@ use std::{
     path::Path,
 };
 
-use rand::RngCore;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -54,7 +53,7 @@ fn save_workspace(dir: &Path, workspace: &Value) -> io::Result<()> {
     let path = dir.join(WORKSPACE);
     let tmp = dir.join(format!(
         ".{WORKSPACE}-{:016x}.tmp",
-        rand::rngs::OsRng.next_u64()
+        rand::random::<u64>()
     ));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -100,7 +99,7 @@ pub(crate) async fn save_console_workspace(app: AppHandle, workspace: Value) -> 
 
 // Moves an unreadable workspace out of the way, keeping it next to the new one, so the console can start over
 fn set_aside_workspace(dir: &Path) -> io::Result<String> {
-    let name = format!("console-tabs-{:08x}.json.bak", rand::rngs::OsRng.next_u32());
+    let name = format!("console-tabs-{:08x}.json.bak", rand::random::<u32>());
     fs::rename(dir.join(WORKSPACE), dir.join(&name))?;
     Ok(dir.join(name).display().to_string())
 }
@@ -122,7 +121,7 @@ mod tests {
     #[test]
     fn migration_preserves_legacy_file_and_rejects_corrupt_workspace() {
         let dir =
-            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::rngs::OsRng.next_u64()));
+            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
         let legacy =
             br#"{"consoleState":{"queryText":"SELECT 1"},"savedQueries":[1],"historyQueries":[2]}"#;
@@ -152,7 +151,7 @@ mod tests {
     #[test]
     fn malformed_legacy_draft_migrates_as_empty() {
         let dir =
-            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::rngs::OsRng.next_u64()));
+            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
         for legacy in [&br#"{"consoleState":{"queryText":3}}"#[..], b"[]", b"invalid"] {
             fs::write(dir.join("queries.json"), legacy).unwrap();
