@@ -253,7 +253,7 @@ function jitSummary(jit: Record<string, unknown>) {
           <div v-if="query.planningBuffers">
             <span text-gray-600>Planning buffers:</span> {{ formatBuffers(query.planningBuffers) }}
           </div>
-          <div v-for="trigger in query.triggers" :key="trigger.name">
+          <div v-for="(trigger, index) in query.triggers" :key="index">
             <span text-gray-600>Trigger:</span> {{ trigger.name }}<template v-if="trigger.relation"> on {{ trigger.relation }}</template>
             <template v-if="trigger.time !== null"> · {{ formatMs(trigger.time) }}</template>
             <template v-if="trigger.calls !== null"> · {{ trigger.calls }} calls</template>
