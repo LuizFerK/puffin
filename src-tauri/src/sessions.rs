@@ -31,6 +31,9 @@ struct Session {
     // Last status reported to the UI, so a dropped connection can tell whether work was lost
     status: TxStatus,
     notices: UnboundedReceiver<Notice>,
+    // The client caches prepared statements of its own, which DISCARD ALL and DEALLOCATE ALL remove
+    // on the server, so the session is replaced before its next use outside a transaction
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +114,8 @@ async fn open<'a>(
             if lost {
                 return Err(lost_transaction());
             }
+        } else if session.stale && session.status == TxStatus::Idle {
+            *guard = None;
         } else if session.params != *params {
             // The UI ends transactions before switching targets; this guards against a stale tab
             if session.status != TxStatus::Idle {
@@ -139,28 +144,47 @@ async fn open<'a>(
             }
         };
         *slot.cancel.lock().unwrap() = Some((client.cancel_token(), params.ssl));
-        *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle, notices });
+        *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle, notices, stale: false });
     }
     Ok(guard)
 }
 
 // Outside a transaction block every statement is its own transaction, so both timestamps match;
 // inside one, now() is when the block began. In a failed block the check itself is rejected.
-async fn transaction_status(client: &Client) -> TxStatus {
-    match client.simple_query("SELECT now() <> statement_timestamp()").await {
-        Ok(messages) => {
-            let in_block = messages.iter().any(|message| {
-                matches!(message, SimpleQueryMessage::Row(row) if row.get(0) == Some("t"))
-            });
-            if in_block {
-                TxStatus::Active
-            } else {
-                TxStatus::Idle
+// The check can fail for other reasons, such as a cancel that arrives after the statement it was
+// meant for: inside a block that error fails it, so the check runs again to find out. If it still
+// can't tell, an open block is assumed to have failed, which only ever offers a rollback.
+async fn transaction_status(client: &Client, previous: TxStatus) -> TxStatus {
+    for _ in 0..2 {
+        match client.simple_query("SELECT now() <> statement_timestamp()").await {
+            Ok(messages) => {
+                let in_block = messages.iter().any(|message| {
+                    matches!(message, SimpleQueryMessage::Row(row) if row.get(0) == Some("t"))
+                });
+                return if in_block { TxStatus::Active } else { TxStatus::Idle };
             }
+            Err(e) if e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => return TxStatus::Failed,
+            Err(_) => continue,
         }
-        Err(e) if e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => TxStatus::Failed,
-        Err(_) => TxStatus::Idle,
     }
+    if previous == TxStatus::Idle {
+        TxStatus::Idle
+    } else {
+        TxStatus::Failed
+    }
+}
+
+// Whether `sql` removes every prepared statement of the session
+fn resets_prepared_statements(sql: &str) -> bool {
+    let lowered = sql.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .filter(|word| !word.is_empty())
+        .collect();
+    matches!(
+        words.as_slice(),
+        ["discard", "all", ..] | ["deallocate", "all", ..] | ["deallocate", "prepare", "all", ..]
+    )
 }
 
 // Records the status after a command; a connection that dropped mid-transaction is reported as lost.
@@ -169,7 +193,7 @@ async fn settle(guard: &mut Option<Session>) -> Result<Settled, SessionError> {
     let Some(session) = guard.as_mut() else {
         return Ok(Settled::idle());
     };
-    let status = transaction_status(&session.client).await;
+    let status = transaction_status(&session.client, session.status).await;
     let mut notices = Vec::new();
     while let Ok(notice) = session.notices.try_recv() {
         notices.push(notice);
@@ -204,6 +228,9 @@ pub(crate) async fn execute_query(
 async fn execute(slot: &Slot, connection: &ConnectionParams, sql: &str) -> Result<ExecuteResult, SessionError> {
     let mut guard = open(slot, connection).await?;
     let result = run_query(&guard.as_ref().unwrap().client, sql).await;
+    if result.is_ok() && resets_prepared_statements(sql) {
+        guard.as_mut().unwrap().stale = true;
+    }
     let settled = settle(&mut guard).await?;
     match result {
         Ok(result) => Ok(ExecuteResult { result, settled }),
@@ -238,7 +265,9 @@ async fn apply(
     edits: &[RowUpdate],
 ) -> Result<AppliedEdits, SessionError> {
     let mut guard = open(slot, connection).await?;
-    let session = guard.as_ref().unwrap();
+    let session = guard.as_mut().unwrap();
+    // Read again rather than trusted: wrapping an open transaction in BEGIN and COMMIT would commit it
+    session.status = transaction_status(&session.client, session.status).await;
     let (begin, end, undo) = match session.status {
         TxStatus::Idle => ("BEGIN".into(), "COMMIT".into(), "ROLLBACK".into()),
         TxStatus::Active => (
@@ -287,7 +316,9 @@ pub(crate) async fn explain_analyze(
 
 async fn explain(slot: &Slot, connection: &ConnectionParams, sql: &str) -> Result<ExecuteResult, SessionError> {
     let mut guard = open(slot, connection).await?;
-    let session = guard.as_ref().unwrap();
+    let session = guard.as_mut().unwrap();
+    // Read again rather than trusted: wrapping an open transaction in BEGIN and ROLLBACK would roll it back
+    session.status = transaction_status(&session.client, session.status).await;
     let (begin, undo) = match session.status {
         TxStatus::Idle => ("BEGIN".into(), "ROLLBACK".into()),
         TxStatus::Active => (
@@ -435,6 +466,13 @@ mod tests {
         }
     }
 
+    // Several statements at once, over a connection of their own
+    async fn tab_setup(params: &ConnectionParams, sql: &str) {
+        let slot = Slot::default();
+        let guard = open(&slot, params).await.ok().unwrap();
+        guard.as_ref().unwrap().client.batch_execute(sql).await.unwrap();
+    }
+
     async fn value(slot: &Slot, params: &ConnectionParams) -> Value {
         let result = execute(slot, params, "SELECT v FROM puffin_tx WHERE id = 1").await;
         result.ok().unwrap().result.rows[0][0].clone()
@@ -452,6 +490,16 @@ mod tests {
             key: vec![ColumnValue { column: "id".into(), data_type: "integer".into(), value: Some("1".into()) }],
             set: vec![ColumnValue { column: "v".into(), data_type: "text".into(), value: Some(value.into()) }],
         }
+    }
+
+    #[test]
+    fn detects_statements_that_reset_prepared_ones() {
+        assert!(resets_prepared_statements("DISCARD ALL"));
+        assert!(resets_prepared_statements("  deallocate\n  all;"));
+        assert!(resets_prepared_statements("DEALLOCATE PREPARE ALL"));
+        assert!(!resets_prepared_statements("DEALLOCATE my_statement"));
+        assert!(!resets_prepared_statements("DISCARD TEMP"));
+        assert!(!resets_prepared_statements("SELECT 'discard all'"));
     }
 
     // Needs no server: the listener completes the TCP handshake but never answers the startup message
@@ -546,6 +594,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discarding_prepared_statements_replaces_the_session() {
+        let Some(p) = params() else { return };
+        let tab = Slot::default();
+        let setup = "DROP TYPE IF EXISTS puffin_mood, puffin_size; \
+            CREATE TYPE puffin_mood AS ENUM ('ok'); CREATE TYPE puffin_size AS ENUM ('big')";
+        tab_setup(&p, setup).await;
+        // Reading an enum makes the client prepare and cache its type lookup statements
+        assert!(execute(&tab, &p, "SELECT 'ok'::puffin_mood").await.is_ok());
+        assert!(execute(&tab, &p, "DISCARD ALL").await.is_ok());
+        // A type the client hasn't seen yet needs those statements again
+        let read = execute(&tab, &p, "SELECT 'big'::puffin_size").await;
+        assert!(read.is_ok(), "{}", read.err().unwrap().error.detail);
+        tab_setup(&p, "DROP TYPE puffin_mood, puffin_size").await;
+    }
+
+    #[tokio::test]
     async fn explain_analyze_undoes_the_statement() {
         let Some(p) = params() else { return };
         let (tab, other) = (Slot::default(), Slot::default());
@@ -565,6 +629,12 @@ mod tests {
         assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
         assert_eq!(status(&tab, &p, "UPDATE puffin_explain SET v = 'b'").await, TxStatus::Active);
         let analyzed = explain(&tab, &p, "EXPLAIN ANALYZE UPDATE puffin_explain SET v = 'x'").await.ok().unwrap();
+        assert_eq!(analyzed.settled.transaction, TxStatus::Active);
+        assert_eq!(explained_value(&tab, &p).await, json!("b"));
+
+        // A status recorded wrongly as idle is read again, so the undo doesn't end the open transaction
+        tab.session.lock().await.as_mut().unwrap().status = TxStatus::Idle;
+        let analyzed = explain(&tab, &p, "EXPLAIN ANALYZE UPDATE puffin_explain SET v = 'y'").await.ok().unwrap();
         assert_eq!(analyzed.settled.transaction, TxStatus::Active);
         assert_eq!(explained_value(&tab, &p).await, json!("b"));
 
