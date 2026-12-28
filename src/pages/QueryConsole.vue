@@ -1,124 +1,64 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch, onMounted, onUnmounted, provide } from "vue"
-import { invoke } from "@tauri-apps/api/core"
+import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from "vue"
 import Button from "../components/Button.vue"
+import Select from "../components/Select.vue"
 import Modal from "../components/Modal.vue"
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue"
 import QueryEditor from "../components/console/QueryEditor.vue"
-import ResultsPanel from "../components/console/ResultsPanel.vue"
+import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
 import { useQueryStore } from "../stores/queryStore"
 import { useConnectionStore } from "../stores/connectionStore"
-import type { ComponentPublicInstance } from "vue"
-import type { QueryResult, PgError, CellValue } from "../types"
-import { formatCellValue } from "../helpers/cellHelpers"
-import { toConnectionParams, connectionLabel } from "../helpers/connectionHelpers"
-import { useResultEdits, RESULT_EDITS_KEY } from "../composables/useResultEdits"
-import { changesSchema } from "../sql/completion"
+import { useConsoleStore, type ConsoleTab } from "../stores/consoleStore"
+import { connectionLabel } from "../helpers/connectionHelpers"
 
 const {
-  consoleState,
-  loadQueries,
-  addQuery,
-  addHistoryQuery,
-  updateConsoleState,
-  formatQuery,
-  fetchSchema,
-} = useQueryStore()
-const { activeConnection, loadConnections } = useConnectionStore()
+  tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
+  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setQueryText, executeQuery,
+  fetchSchema, hasCellEdits,
+} = useConsoleStore()
+const { groupedConnections, colorOf } = useConnectionStore()
+const connectionOptions = computed(() => [
+  { value: "", label: "No connection" },
+  ...Object.entries(groupedConnections.value).flatMap(
+    ([group, entries]) => entries.map(conn => ({ value: conn.id, label: conn.name, group, color: colorOf(conn) })),
+  ),
+])
+const { addQuery, formatQuery } = useQueryStore()
+const tabIds = computed(() => tabs.value.map((tab) => tab.id))
 
-onMounted(async () => {
-  await loadConnections()
-  await loadQueries()
-  queryText.value = consoleState.value.queryText || ""
-  editorHeight.value = Math.round((window.innerHeight - 60) / 2)
+watch(() => activeTab.value?.connection.value, (conn) => {
+  if (conn) void fetchSchema(conn)
+}, { immediate: true })
+
+const editorHeight = ref(300)
+const editorRef = ref<InstanceType<typeof QueryEditor> | null>(null)
+const consoleRoot = ref<HTMLElement | null>(null)
+const editorTop = ref<HTMLElement | null>(null)
+const isDragging = ref(false)
+
+// Splits the space below the toolbars evenly between the editor and the results
+function onResize() {
+  if (!consoleRoot.value || !editorTop.value) return
+  const top = editorTop.value.getBoundingClientRect().top
+  editorHeight.value = Math.round((consoleRoot.value.getBoundingClientRect().bottom - top) / 2)
+}
+
+// The editor only renders once the workspace has loaded
+watch(() => Boolean(activeTab.value), onResize, { flush: "post" })
+
+onMounted(() => {
+  void loadWorkspace()
+  onResize()
   window.addEventListener("resize", onResize)
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize)
+  if (isDragging.value) stopDrag()
+  void flushWorkspace()
 })
 
-function onResize() {
-  editorHeight.value = Math.round((window.innerHeight - 60) / 2)
-}
-
-const editorHeight = ref(300)
-const isDragging = ref(false)
-const queryText = ref("")
-const editorRef = ref<ComponentPublicInstance<{
-  getQueryAtCursor: () => string | null
-}> | null>(null)
-
-function executeFromButton() {
-  const query = editorRef.value?.getQueryAtCursor?.()
-  executeQuery(query ?? undefined)
-}
-
-// Shallow: rows are only ever replaced whole, including after applying cell edits
-const results = shallowRef<QueryResult | null>(null)
-const queryError = ref<PgError | null>(null)
-const isExecuting = ref(false)
-
-provide(RESULT_EDITS_KEY, useResultEdits(results))
-
-async function executeQuery(sql?: string) {
-  const queryToRun = sql || queryText.value.trim()
-  if (!queryToRun) return
-  if (!activeConnection.value) {
-    queryError.value = {
-      detail: "No active connection. Select a connection first.",
-      hint: null,
-    }
-    results.value = null
-    return
-  }
-
-  isExecuting.value = true
-  queryError.value = null
-  results.value = null
-
-  // Record to history
-  await addHistoryQuery({
-    connectionName: activeConnection.value?.name ?? "No connection",
-    timestamp: Date.now(),
-    code: queryToRun,
-  })
-
-  try {
-    const conn = activeConnection.value
-    const result = await invoke<QueryResult>("execute_query", {
-      connection: toConnectionParams(conn),
-      sql: queryToRun,
-    })
-    results.value = result
-    if (changesSchema(queryToRun)) fetchSchema()
-  } catch (e: any) {
-    const error = e as PgError
-    queryError.value = {
-      detail: error.detail,
-      hint: error.hint,
-    }
-    results.value = null
-  } finally {
-    isExecuting.value = false
-  }
-}
-
-// Debounced persist of console state
-let saveTimer: ReturnType<typeof setTimeout> | null = null
-
-function debouncedSave() {
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    updateConsoleState({
-      queryText: queryText.value,
-    })
-  }, 500)
-}
-
-watch(queryText, debouncedSave)
-watch(editorHeight, debouncedSave)
-
-const startDrag = () => {
+function startDrag() {
   isDragging.value = true
   document.addEventListener("mousemove", onDrag)
   document.addEventListener("mouseup", stopDrag)
@@ -126,15 +66,14 @@ const startDrag = () => {
   document.body.style.cursor = "row-resize"
 }
 
-const onDrag = (e: MouseEvent) => {
-  if (!isDragging.value) return
-  const newHeight = e.clientY - 48
-  if (newHeight > 100 && newHeight < window.innerHeight - 150) {
-    editorHeight.value = newHeight
-  }
+function onDrag(e: MouseEvent) {
+  if (!isDragging.value || !consoleRoot.value || !editorTop.value) return
+  const top = editorTop.value.getBoundingClientRect().top
+  const maxHeight = consoleRoot.value.getBoundingClientRect().bottom - top - 100
+  editorHeight.value = Math.max(100, Math.min(maxHeight, e.clientY - top))
 }
 
-const stopDrag = () => {
+function stopDrag() {
   isDragging.value = false
   document.removeEventListener("mousemove", onDrag)
   document.removeEventListener("mouseup", stopDrag)
@@ -142,219 +81,220 @@ const stopDrag = () => {
   document.body.style.cursor = ""
 }
 
-// Save to collection
-const isSaveDialogOpen = ref(false)
+// Modal actions capture the original tab, never the tab selected at confirmation time.
+const discardAction = shallowRef<{ message: string; run: () => void } | null>(null)
+
+function confirmDiscard(tab: ConsoleTab, message: string, run: (confirmed: boolean) => void) {
+  if (hasCellEdits(tab)) {
+    discardAction.value = { message, run: () => run(true) }
+  } else run(false)
+}
+
+function requestClose(tab: ConsoleTab) {
+  confirmDiscard(tab, "Closing this tab discards its pending cell edits. You can reopen its SQL draft later.",
+    (confirmed) => closeTab(tab, confirmed))
+}
+
+function changeConnection(value: string | number, tab: ConsoleTab) {
+  const id = String(value) || null
+  if (id === tab.connectionId.value) return
+  confirmDiscard(tab, "Changing the connection clears this tab's results and pending cell edits.",
+    (confirmed) => setTabConnection(tab, id, confirmed))
+}
+
+function requestExecute(id: string, sql?: string) {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (!tab || tab.isBusy.value) return
+  confirmDiscard(tab, "Running a new query replaces this tab's results and pending cell edits.",
+    (confirmed) => { void executeQuery(tab, sql, confirmed) })
+}
+
+const formatError = ref("")
+async function onFormatQuery(id: string) {
+  const tab = tabs.value.find((entry) => entry.id === id)
+  if (!tab) return
+  const text = tab.queryText.value
+  formatError.value = ""
+  try {
+    const formatted = await formatQuery(text)
+    if (tab.queryText.value === text) setQueryText(id, formatted)
+  } catch (error) {
+    formatError.value = String(error)
+  }
+}
+
+// A format error describes the text it failed on, so it goes away once that text changes
+watch([activeTab, () => activeTab.value?.queryText.value], () => { formatError.value = "" })
+
+const tabToSave = shallowRef<ConsoleTab | null>(null)
 const saveName = ref("")
+const collectionError = ref("")
 
 async function saveToCollection() {
-  if (!saveName.value.trim()) return
-  await addQuery({
-    name: saveName.value.trim(),
-    connectionName: activeConnection.value?.name ?? "No connection",
-    date: new Date().toISOString().split("T")[0],
-    code: queryText.value,
-  })
-  saveName.value = ""
-  isSaveDialogOpen.value = false
+  const tab = tabToSave.value
+  const name = saveName.value.trim()
+  if (!tab || !name) return
+  const conn = tab.connection.value
+  collectionError.value = ""
+  try {
+    await addQuery({
+      name, connectionName: conn ? connectionLabel(conn) : "No connection",
+      date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
+    })
+    tabToSave.value = null
+    saveName.value = ""
+  } catch (error) {
+    collectionError.value = String(error)
+  }
 }
 
-// Copy cell to clipboard
-const copyTooltip = ref({ visible: false, x: 0, y: 0 })
-let copyTimer: ReturnType<typeof setTimeout> | null = null
+const closedMenu = ref<{ x: number; y: number } | null>(null)
 
-function copyCell(e: MouseEvent, value: unknown) {
-  const text = formatCellValue(value as CellValue)
-  navigator.clipboard.writeText(text)
-  copyTooltip.value = { visible: true, x: e.clientX, y: e.clientY - 10 }
-  if (copyTimer) clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => {
-    copyTooltip.value.visible = false
-  }, 1500)
+function openClosedMenu(e: MouseEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  closedMenu.value = { x: rect.left, y: rect.bottom + 4 }
 }
 
-async function onFormatQuery() {
-  queryText.value = await formatQuery(queryText.value)
+const closedMenuItems = computed<ContextMenuItem[]>(() => [
+  ...closedTabs.value.map((draft) => ({
+    label: `Query ${draft.number} · ${draft.queryText.trim().split("\n", 1)[0].slice(0, 40) || "Empty query"}`,
+    icon: "i-lucide-file-code",
+    action: () => restoreTab(draft.id),
+  })),
+  { label: "Clear closed tabs", icon: "i-lucide-trash-2", action: clearClosedTabs },
+])
+
+// Tabs without a live connection get a neutral dot
+const tabColor = (tab: ConsoleTab) => (tab.connection.value ? colorOf(tab.connection.value) : "#4b5563")
+
+function connectionName(tab: ConsoleTab) {
+  const conn = tab.connection.value
+  return conn ? connectionLabel(conn) : tab.connectionId.value ? "Connection removed" : "No connection"
 }
 </script>
 
 <template>
-  <div w-full h-full flex flex-col bg-gray-950 font-sans text-gray-300 relative>
-    <!-- Topbar -->
-    <div
-      h-12
-      border-b
-      border-gray-800
-      flex
-      items-center
-      justify-between
-      px-4
-      shrink-0
-      bg-gray-950
-    >
-      <div flex items-center gap-3>
-        <Button
-          icon="i-lucide-play"
-          variant="primary"
-          @click="executeFromButton"
-          :class="{ 'opacity-50 pointer-events-none': isExecuting }"
-        >
-          {{ isExecuting ? "Running..." : "Execute" }}
-        </Button>
-        <span text-xs text-gray-600>Ctrl + Enter</span>
-      </div>
-      <div flex items-center text-gray-400>
-        <Button
-          icon="i-lucide-pencil-ruler"
-          variant="secondary"
-          @click="onFormatQuery"
-        />
-        <Button
-          icon="i-lucide-bookmark"
-          variant="secondary"
-          @click="isSaveDialogOpen = !isSaveDialogOpen"
-        />
-      </div>
+  <div ref="consoleRoot" w-full h-full flex flex-col bg-gray-950 font-sans text-gray-300 relative>
+    <div v-if="loadError" flex flex-col items-start gap-3 p-4>
+      <p text-red-400>Could not load console drafts: {{ loadError }}</p>
+      <Button variant="secondary" @click="loadWorkspace">Retry</Button>
     </div>
 
-    <!-- Save Dialog -->
-    <Modal
-      :open="isSaveDialogOpen"
-      title="Save to Collection"
-      @close="isSaveDialogOpen = false"
-    >
-      <div flex flex-col gap-3>
-        <label text-sm text-gray-400 font-medium>Query Name</label>
-        <input
-          v-model="saveName"
-          type="text"
-          placeholder="e.g. All users"
-          bg-transparent
-          border
-          border-gray-800
-          rounded-lg
-          px-3
-          py-2
-          text-sm
-          text-gray-200
-          focus:outline-none
-          focus:border-emerald-700
-          transition
-          @keyup.enter="saveToCollection"
+    <template v-else-if="activeTab">
+      <!-- Tabs -->
+      <div flex items-center gap-1 px-2 border-b border-gray-800 bg-gray="900/40" shrink-0>
+        <div flex flex-1 min-w-0 items-center overflow-x-auto role="tablist" aria-label="Console tabs">
+          <div
+            v-for="tab in tabs"
+            :key="tab.id"
+            class="group flex shrink-0 items-center gap-1 h-9 pl-3 pr-1.5 border-b-2 text-xs transition-colors"
+            :class="tab === activeTab
+              ? 'border-emerald-500 bg-gray-950 text-gray-200'
+              : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-white/5'"
+          >
+            <button
+              type="button" role="tab" flex items-center gap-2 h-full
+              :aria-selected="tab === activeTab"
+              :title="connectionName(tab)"
+              @click="selectTab(tab.id)"
+            >
+              <span w-2 h-2 rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
+              Query {{ tab.number }}
+              <span v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-gray-400 />
+            </button>
+            <button
+              type="button"
+              class="p-0.5 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10 focus:opacity-100 disabled:opacity-0!"
+              :class="tab === activeTab ? '' : 'opacity-0 group-hover:opacity-100'"
+              :aria-label="`Close query ${tab.number}`"
+              :disabled="tab.isBusy.value"
+              @click="requestClose(tab)"
+            >
+              <span i-lucide-x block text-xs />
+            </button>
+          </div>
+          <Button size="sm" icon="i-lucide-plus" title="New tab" aria-label="New tab" ml-1 @click="openTab()" />
+        </div>
+        <Button
+          v-if="closedTabs.length" size="sm" icon="i-lucide-history" title="Closed tabs" aria-label="Closed tabs"
+          @click="openClosedMenu"
         />
       </div>
-      <template #footer>
-        <Button variant="secondary" @click="isSaveDialogOpen = false"
-          >Cancel</Button
+
+      <!-- Toolbar -->
+      <div h-12 flex items-center gap-3 px-4 border-b border-gray-800 shrink-0>
+        <Select
+          :key="activeTab.id"
+          aria-label="Connection for this tab"
+          align="start"
+          :model-value="activeTab.connection.value?.id ?? ''"
+          :options="connectionOptions"
+          :disabled="activeTab.isBusy.value"
+          @update:model-value="changeConnection($event, activeTab)"
+        />
+        <span
+          v-if="activeTab.connectionId.value && !activeTab.connection.value"
+          flex items-center gap-1.5 text-xs text-amber-400 shrink-0
         >
-        <Button variant="primary" @click="saveToCollection">Save</Button>
+          <span i-lucide-triangle-alert />
+          Connection removed
+        </span>
+        <Button
+          icon="i-lucide-play" variant="primary"
+          :disabled="activeTab.isBusy.value"
+          @click="requestExecute(activeTab.id, editorRef?.getQueryAtCursor() ?? undefined)"
+        >{{ activeTab.isExecuting.value ? "Running..." : "Execute" }}</Button>
+        <span text-xs text-gray-600 shrink-0>Ctrl + Enter</span>
+        <div flex-1 min-w-0 flex justify-end>
+          <span v-if="formatError" text-xs text-red-400 truncate :title="formatError">{{ formatError }}</span>
+        </div>
+        <div flex items-center text-gray-400>
+          <Button icon="i-lucide-pencil-ruler" variant="secondary" title="Format SQL" @click="onFormatQuery(activeTab.id)" />
+          <Button icon="i-lucide-bookmark" variant="secondary" title="Save to Collection" @click="tabToSave = activeTab" />
+        </div>
+      </div>
+
+      <div ref="editorTop" />
+      <QueryEditor
+        ref="editorRef"
+        :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
+        :schema="activeTab.schema.value" :height="editorHeight"
+        @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
+      />
+      <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
+      <ConsoleTabResults :key="activeTab.id" :tab="activeTab" />
+    </template>
+
+    <ContextMenu
+      v-if="closedMenu"
+      :x="closedMenu.x"
+      :y="closedMenu.y"
+      :items="closedMenuItems"
+      @close="closedMenu = null"
+    />
+
+    <Modal :open="Boolean(discardAction)" title="Discard pending cell edits?" @close="discardAction = null">
+      <p text-sm text-gray-400>{{ discardAction?.message }}</p>
+      <template #footer>
+        <Button variant="secondary" @click="discardAction = null">Cancel</Button>
+        <Button variant="danger" @click="discardAction?.run(); discardAction = null">Discard and Continue</Button>
       </template>
     </Modal>
 
-    <!-- Editor Wrapper -->
-    <QueryEditor
-      ref="editorRef"
-      v-model="queryText"
-      :height="editorHeight"
-      @execute="(q: string) => executeQuery(q)"
-      @format-query="onFormatQuery"
-    />
-
-    <!-- Resizer -->
-    <div
-      h-1
-      bg-gray-800
-      hover:bg-emerald-500
-      transition-colors
-      w-full
-      cursor-row-resize
-      z-10
-      @mousedown.prevent="startDrag"
-    ></div>
-
-    <!-- Results Section -->
-    <ResultsPanel
-      :results="results"
-      :error="queryError"
-      :is-executing="isExecuting"
-      @copy-cell="copyCell"
-    />
-
-    <!-- Copy tooltip -->
-    <Transition name="fade">
-      <div
-        v-if="copyTooltip.visible"
-        fixed
-        z-60
-        px-2
-        py-1
-        rounded
-        bg-gray-800
-        text-emerald-400
-        text-xs
-        font-medium
-        pointer-events-none
-        shadow-lg
-        :style="{
-          left: copyTooltip.x + 'px',
-          top: copyTooltip.y + 'px',
-          transform: 'translate(-50%, -100%)',
-        }"
-      >
-        Copied!
-      </div>
-    </Transition>
-
-    <!-- Status bar -->
-    <div
-      h-8
-      mt-auto
-      border-t
-      border-gray-800
-      flex
-      items-center
-      justify-between
-      px-4
-      text-xs
-      text-gray-500
-      shrink-0
-    >
-      <div flex items-center gap-2>
-        <template v-if="activeConnection">
-          <div w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse></div>
-          Connected to {{ connectionLabel(activeConnection) }}
-        </template>
-        <template v-else>
-          <div w-1.5 h-1.5 rounded-full bg-gray-600></div>
-          No active connection
-        </template>
-      </div>
-      <div>PostgreSQL</div>
-    </div>
+    <Modal :open="Boolean(tabToSave)" title="Save to Collection" @close="tabToSave = null">
+      <label flex flex-col gap-2 text-sm text-gray-400>
+        Query Name
+        <input
+          v-model="saveName" type="text" placeholder="e.g. All users"
+          bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
+          @keyup.enter="saveToCollection"
+        />
+      </label>
+      <p v-if="collectionError" text-red-400 text-sm mt-2>{{ collectionError }}</p>
+      <template #footer>
+        <Button variant="secondary" @click="tabToSave = null">Cancel</Button>
+        <Button variant="primary" @click="saveToCollection">Save</Button>
+      </template>
+    </Modal>
   </div>
 </template>
-
-<style scoped>
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: #333;
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #555;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-</style>

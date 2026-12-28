@@ -187,7 +187,8 @@ function cancelForm() {
         <p text-sm text-gray-400>
           Are you sure you want to delete
           <span font-semibold text-gray-200>{{ connectionToDelete?.name }}</span
-          >? This action cannot be undone.
+          >? This action cannot be undone. Console tabs keep their SQL but lose their results
+          and any unapplied cell edits for this connection.
         </p>
         <template #footer>
           <Button variant="secondary" @click="isDeleteModalOpen = false"

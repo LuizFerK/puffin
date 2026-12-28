@@ -1,16 +1,47 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue"
+import { ref, watch, onMounted, onUnmounted } from "vue"
 import { useRouter } from "vue-router"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import type { UnlistenFn } from "@tauri-apps/api/event"
 import Navbar from "./components/Navbar.vue"
 import { NAV_ITEMS, SETTINGS_ITEM } from "./navigation"
 import { useSettingsStore } from "./stores/settingsStore"
+import { useConsoleStore } from "./stores/consoleStore"
+import Button from "./components/Button.vue"
 import { zoomIn, zoomOut, resetZoom, toggleFullscreen } from "./helpers/windowHelpers"
 
 const router = useRouter()
 const navbarVisible = ref(true)
 const { loadSettings } = useSettingsStore()
+const { flushWorkspace, saveError, hasUnsavedDrafts } = useConsoleStore()
+const closeError = ref(false)
+let closeListener: Promise<UnlistenFn> | undefined
+let checkingClose = false
 
-onMounted(() => loadSettings())
+watch(saveError, (error) => {
+  if (!error) closeError.value = false
+})
+
+onMounted(() => {
+  void loadSettings()
+  closeListener = getCurrentWindow().onCloseRequested(async (event) => {
+    if (checkingClose) {
+      event.preventDefault()
+      return
+    }
+    // Closing again after a failed save means quitting anyway; otherwise a persistent failure traps the window
+    if (closeError.value) return
+    checkingClose = true
+    try {
+      if (hasUnsavedDrafts() && !await flushWorkspace()) {
+        closeError.value = true
+        event.preventDefault()
+      }
+    } finally {
+      checkingClose = false
+    }
+  })
+})
 
 function handleWindowShortcuts(e: KeyboardEvent) {
   if (e.key === "F11") {
@@ -52,6 +83,7 @@ onMounted(() => {
   document.addEventListener("keydown", handleShortcuts)
 })
 onUnmounted(() => {
+  void closeListener?.then((unlisten) => unlisten())
   document.removeEventListener("keydown", handleWindowShortcuts, true)
   document.removeEventListener("keydown", handleShortcuts)
 })
@@ -69,8 +101,17 @@ onUnmounted(() => {
     >
       <Navbar />
     </aside>
-    <div w-full min-w-0 overflow-hidden bg-gray="900/20">
-      <RouterView />
+    <div w-full min-w-0 flex flex-col overflow-hidden bg-gray="900/20">
+      <div v-if="saveError" role="alert" flex items-center justify-between gap-2 px-4 py-2 bg-red-950 text-sm text-red-300>
+        <span>
+          Could not save console drafts. {{ closeError ? "Puffin stayed open so you can keep your drafts. Close it again to quit without saving them." : "Your edits are still in memory." }}
+          {{ saveError }}
+        </span>
+        <Button variant="danger" @click="flushWorkspace">Retry</Button>
+      </div>
+      <div flex-1 min-h-0 overflow-hidden>
+        <RouterView />
+      </div>
     </div>
   </div>
 </template>

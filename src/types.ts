@@ -25,10 +25,6 @@ export interface HistoryQuery {
   code: string
 }
 
-export interface QueryConsoleState {
-  queryText: string
-}
-
 export type JsonValue =
   | string
   | number

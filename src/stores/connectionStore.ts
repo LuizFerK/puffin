@@ -69,8 +69,14 @@ const groupedConnections = computed(() => {
   return sorted
 })
 
-async function loadConnections() {
-  if (loaded.value) return
+let loading: Promise<void> | undefined
+
+function loadConnections() {
+  if (loaded.value) return Promise.resolve()
+  return loading ??= readConnections().finally(() => { loading = undefined })
+}
+
+async function readConnections() {
   const s = await getStore()
 
   const raw = await s.get<Connection[]>("connections")

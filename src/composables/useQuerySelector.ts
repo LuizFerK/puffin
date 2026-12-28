@@ -30,6 +30,8 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     debouncedHighlight()
   })
 
+  const modelDisposable = editor.onDidChangeModel(debouncedHighlight)
+
   // Initial highlight
   highlightActiveQuery()
 
@@ -137,6 +139,7 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     if (highlightTimer) clearTimeout(highlightTimer)
     cursorDisposable.dispose()
     contentDisposable.dispose()
+    modelDisposable.dispose()
     decorationCollection.clear()
   }
 
