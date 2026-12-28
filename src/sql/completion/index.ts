@@ -3,6 +3,7 @@ import { analyze, type Suggestion } from "./context"
 import { FUNCTIONS, RESERVED } from "./keywords"
 import { sameIdentifier, type Scope, type ScopeEntry } from "./scope"
 import { buildStructure, levelTokens, splitStatements } from "./statement"
+import { analyzedStatement } from "../explain/rewrite"
 import { isWord, type Token } from "./tokenizer"
 
 export type ItemKind =
@@ -270,9 +271,18 @@ export function statementCommand(sql: string): string {
   return verbOf(levelTokens(structure, structure.groups[0]))?.upper || "QUERY"
 }
 
-/** The first statement in `sql` that changes every row of a table: UPDATE or DELETE without WHERE, or TRUNCATE. */
+/**
+ * The first statement in `sql` that changes every row of a table: UPDATE or DELETE without WHERE, or
+ * TRUNCATE. An EXPLAIN ANALYZE counts as the statement it runs.
+ */
 export function destructiveStatement(sql: string): DestructiveStatement | null {
-  for (const { tokens } of splitStatements(sql)) {
+  for (const { tokens, start, end } of splitStatements(sql)) {
+    if (isWord(tokens[0], "EXPLAIN")) {
+      const analyzed = analyzedStatement(sql.slice(start, end))
+      const verb = analyzed === null ? null : destructiveStatement(analyzed)
+      if (verb) return verb
+      continue
+    }
     const structure = buildStructure(tokens)
     // Each parenthesized level on its own: a WHERE in a subquery doesn't filter the statement around
     // it, and a data-modifying CTE like WITH x AS (DELETE FROM t) needs its own

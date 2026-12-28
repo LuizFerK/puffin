@@ -5,9 +5,16 @@ export interface ContextMenuItem {
   label: string
   // Needed when labels can repeat
   key?: string | number
-  icon: string
+  // Not shown on toggles, which show whether they are on instead
+  icon?: string
   action: () => void
   disabled?: boolean
+  // Makes the item a toggle: it shows a check box and leaves the menu open, so several can be flipped
+  checked?: boolean
+  // Dim text after the label, e.g. what the item does
+  hint?: string
+  // Draws a line above the item, setting it apart from the ones before
+  separated?: boolean
 }
 
 const props = defineProps<{
@@ -40,7 +47,7 @@ async function clampToViewport() {
 function select(item: ContextMenuItem) {
   if (item.disabled) return
   item.action()
-  emit("close")
+  if (item.checked === undefined) emit("close")
 }
 
 function onPointerDown(e: MouseEvent) {
@@ -79,16 +86,24 @@ onBeforeUnmount(() => {
       :style="{ left: position.left + 'px', top: position.top + 'px' }"
       @contextmenu.prevent
     >
-      <button
-        v-for="item in items"
-        :key="item.key ?? item.label"
-        class="context-menu-item"
-        :disabled="item.disabled"
-        @click="select(item)"
-      >
-        <div :class="item.icon" text-sm shrink-0></div>
-        <span>{{ item.label }}</span>
-      </button>
+      <template v-for="item in items" :key="item.key ?? item.label">
+        <div v-if="item.separated" class="context-menu-separator"></div>
+        <button
+          class="context-menu-item"
+          :role="item.checked === undefined ? undefined : 'menuitemcheckbox'"
+          :aria-checked="item.checked"
+          :disabled="item.disabled"
+          @click="select(item)"
+        >
+          <div
+            text-sm shrink-0
+            :class="item.checked === undefined ? item.icon : item.checked ? 'i-lucide-square-check text-emerald-400' : 'i-lucide-square text-gray-500'"
+          ></div>
+          <!-- With a hint the label stays by its icon and the hint takes the right edge -->
+          <span :class="item.hint ? 'flex-1 text-left' : ''">{{ item.label }}</span>
+          <span v-if="item.hint" class="context-menu-hint">{{ item.hint }}</span>
+        </button>
+      </template>
     </div>
   </Teleport>
 </template>
@@ -130,6 +145,17 @@ onBeforeUnmount(() => {
 
 .context-menu-item:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
+}
+
+.context-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: #2d3548;
+}
+
+.context-menu-hint {
+  color: #6b7280;
+  font-size: 12px;
 }
 
 .context-menu-item:disabled {

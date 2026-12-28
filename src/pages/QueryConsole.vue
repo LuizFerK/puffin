@@ -9,7 +9,7 @@ import QueryEditor, { type ConsoleExCommand } from "../components/console/QueryE
 import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
 import { useQueryStore } from "../stores/queryStore"
 import { useConnectionStore } from "../stores/connectionStore"
-import { useConsoleStore, type ConsoleTab } from "../stores/consoleStore"
+import { useConsoleStore, type ConsoleTab, type ExplainMode } from "../stores/consoleStore"
 import { connectionLabel } from "../helpers/connectionHelpers"
 import { useSettingsStore } from "../stores/settingsStore"
 import { destructiveStatement } from "../sql/completion"
@@ -98,7 +98,7 @@ function stopDrag() {
 // Modal actions capture the original tab, never the tab selected at confirmation time.
 const discardAction = shallowRef<{ message: string; run: () => void } | null>(null)
 const destructiveRun = shallowRef<{ title: string; message: string; run: () => void } | null>(null)
-const { confirmDestructive } = useSettingsStore()
+const { confirmDestructive, explain, updateExplain } = useSettingsStore()
 
 // Asks before `action` throws away the tab's pending cell edits and, when it ends the tab's session,
 // its open transaction
@@ -190,12 +190,16 @@ const exCommands: ConsoleExCommand[] = [
   { name: "rollback", prefix: "roll", run: (id) => transactionFromVim(id, "rollback") },
 ]
 
-// Runs `queries` in order, or the whole editor text without them
-function requestExecute(id: string, queries?: string[]) {
+// Runs `queries` in order, or the whole editor text without them. With `explain`, shows their plans:
+// only for the statements the editor picked, as the whole text isn't one statement to explain.
+function requestExecute(id: string, queries?: string[], explain?: ExplainMode) {
   const tab = tabs.value.find((entry) => entry.id === id)
-  if (!tab || tab.isBusy.value || queries?.length === 0) return
-  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => { void executeQuery(tab, queries, confirmed) })
-  const verb = !confirmDestructive.value ? null
+  if (!tab || tab.isBusy.value || queries?.length === 0 || (explain && !queries)) return
+  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => {
+    void executeQuery(tab, queries, confirmed, explain)
+  })
+  // An Explain doesn't run the statement, and an Analyze rolls back what it changed
+  const verb = !confirmDestructive.value || explain ? null
     : queries ? queries.map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
   if (!verb) return run()
   destructiveRun.value = verb === "TRUNCATE"
@@ -271,6 +275,47 @@ async function saveToCollection(asNew = false) {
   }
 }
 
+// The split button repeats the last Explain or Analyze; its menu picks one and sets the options
+const lastExplain = ref<ExplainMode>("plan")
+const explainMenu = ref<{ x: number; y: number } | null>(null)
+const explainGroup = ref<HTMLElement | null>(null)
+
+const EXPLAIN_MODES: Record<ExplainMode, { label: string; icon: string; title: string }> = {
+  plan: {
+    label: "Explain",
+    icon: "i-lucide-list-tree",
+    title: "Show the plan of the statement under the cursor, or of the selected ones, without running them",
+  },
+  analyze: {
+    label: "Analyze",
+    icon: "i-lucide-gauge",
+    title: "EXPLAIN ANALYZE: runs the statement to measure its plan, then rolls back what it changed. Sequences still advance.",
+  },
+}
+
+function runExplain(mode: ExplainMode) {
+  if (!activeTab.value) return
+  lastExplain.value = mode
+  requestExecute(activeTab.value.id, editorRef.value?.getQueriesToRun(), mode)
+}
+
+function openExplainMenu() {
+  const rect = explainGroup.value?.getBoundingClientRect()
+  if (rect) explainMenu.value = { x: rect.left, y: rect.bottom + 4 }
+}
+
+const explainMenuItems = computed<ContextMenuItem[]>(() => {
+  const busy = activeTab.value?.isBusy.value ?? true
+  const toggle = (key: "buffers" | "verbose" | "settings") => () => updateExplain({ [key]: !explain.value[key] })
+  return [
+    { label: "Explain", hint: "plans only", icon: EXPLAIN_MODES.plan.icon, disabled: busy, action: () => runExplain("plan") },
+    { label: "Analyze", hint: "runs, then rolls back", icon: EXPLAIN_MODES.analyze.icon, disabled: busy, action: () => runExplain("analyze") },
+    { label: "BUFFERS", hint: "with Analyze", checked: explain.value.buffers, separated: true, action: toggle("buffers") },
+    { label: "VERBOSE", hint: "output columns", checked: explain.value.verbose, action: toggle("verbose") },
+    { label: "SETTINGS", hint: "PostgreSQL 12+", checked: explain.value.settings, action: toggle("settings") },
+  ]
+})
+
 const closedMenu = ref<{ x: number; y: number } | null>(null)
 
 function openClosedMenu(e: MouseEvent) {
@@ -339,6 +384,19 @@ function connectionName(tab: ConsoleTab) {
           :disabled="activeTab.isBusy.value"
           @click="requestExecute(activeTab.id, editorRef?.getQueriesToRun())"
         >{{ activeTab.isExecuting.value ? "Running..." : "Execute" }}</Button>
+        <!-- Split button: the left part repeats the last mode, the arrow opens the modes and options -->
+        <div ref="explainGroup" flex items-center shrink-0>
+          <Button
+            size="sm" class="!rounded-r-none" :icon="EXPLAIN_MODES[lastExplain].icon" :disabled="activeTab.isBusy.value"
+            :title="`${EXPLAIN_MODES[lastExplain].title} (Ctrl + Shift + Enter)`"
+            @click="runExplain(lastExplain)"
+          >{{ EXPLAIN_MODES[lastExplain].label }}</Button>
+          <Button
+            size="sm" class="!rounded-l-none !px-1 border-l border-gray-800" icon="i-lucide-chevron-down"
+            title="Explain options" aria-label="Explain options" aria-haspopup="menu"
+            @click="openExplainMenu"
+          />
+        </div>
         <Button
           v-if="activeTab.isExecuting.value" size="sm" variant="danger" icon="i-lucide-square"
           title="Cancel the running query" @click="cancelQuery(activeTab)"
@@ -417,6 +475,7 @@ function connectionName(tab: ConsoleTab) {
         :schema="activeTab.schema.value" :height="editorHeight"
         :ex-commands="exCommands" :runs="activeTab.lastRuns.value"
         @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
+        @explain="(id, queries) => requestExecute(id, queries, lastExplain)"
       />
       <div h-1 shrink-0 bg-gray-800 hover:bg-emerald-500 transition-colors cursor-row-resize @mousedown.prevent="startDrag" />
       <ConsoleTabResults
@@ -427,6 +486,13 @@ function connectionName(tab: ConsoleTab) {
       />
     </template>
 
+    <ContextMenu
+      v-if="explainMenu"
+      :x="explainMenu.x"
+      :y="explainMenu.y"
+      :items="explainMenuItems"
+      @close="explainMenu = null"
+    />
     <ContextMenu
       v-if="closedMenu"
       :x="closedMenu.x"

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue"
+import { planFromResult } from "../../sql/explain/plan"
 import ConsoleOutput from "./ConsoleOutput.vue"
+import ExplainPlan from "./ExplainPlan.vue"
 import ResultsFallback from "./ResultsFallback.vue"
 import ResultsHeader, { type ResultView } from "./ResultsHeader.vue"
 import ResultsTable from "./ResultsTable.vue"
@@ -30,6 +32,9 @@ defineEmits<{
 }>()
 
 const outputCount = computed(() => props.output.filter((entry) => entry.kind === "command").length)
+
+// EXPLAIN (FORMAT JSON) results show as a plan; text plans stay a table of lines
+const plans = computed(() => (props.results ? planFromResult(props.results) : null))
 </script>
 
 <template>
@@ -55,6 +60,13 @@ const outputCount = computed(() => props.output.filter((entry) => entry.kind ===
       v-if="view === 'output'"
       :entries="output"
       @append-sql="(sql) => $emit('append-sql', sql)"
+    />
+
+    <ExplainPlan
+      v-else-if="plans && results"
+      :queries="plans"
+      :raw="results.rows[0][0]"
+      @copy="(e, text) => $emit('copy-cell', e, text)"
     />
 
     <ResultsTable

@@ -270,6 +270,51 @@ async fn apply(
     }
 }
 
+const EXPLAIN_SAVEPOINT: &str = "puffin_explain";
+
+// EXPLAIN ANALYZE runs the statement, so what it changes is undone right after: inside an open
+// transaction back to a savepoint, which keeps the transaction's earlier work, otherwise by running
+// it in a transaction of its own. Sequences still advance, as no rollback resets them.
+#[tauri::command]
+pub(crate) async fn explain_analyze(
+    sessions: State<'_, Sessions>,
+    session_id: String,
+    connection: ConnectionParams,
+    sql: String,
+) -> Result<ExecuteResult, SessionError> {
+    explain(&sessions.slot(&session_id), &connection, &sql).await
+}
+
+async fn explain(slot: &Slot, connection: &ConnectionParams, sql: &str) -> Result<ExecuteResult, SessionError> {
+    let mut guard = open(slot, connection).await?;
+    let session = guard.as_ref().unwrap();
+    let (begin, undo) = match session.status {
+        TxStatus::Idle => ("BEGIN".into(), "ROLLBACK".into()),
+        TxStatus::Active => (
+            format!("SAVEPOINT {EXPLAIN_SAVEPOINT}"),
+            format!("ROLLBACK TO SAVEPOINT {EXPLAIN_SAVEPOINT}; RELEASE SAVEPOINT {EXPLAIN_SAVEPOINT}"),
+        ),
+        TxStatus::Failed => {
+            return Err(SessionError::new(
+                PgError::new("The open transaction has failed. Roll it back before running EXPLAIN ANALYZE."),
+                TxStatus::Failed,
+            ))
+        }
+    };
+
+    let client = &session.client;
+    let result = match client.batch_execute(&begin).await {
+        Ok(()) => run_query(client, sql).await,
+        Err(e) => Err(format_pg_error(&e)),
+    };
+    let undone = client.batch_execute(&undo).await.map_err(|e| format_pg_error(&e));
+    let settled = settle(&mut guard).await?;
+    match (result, undone) {
+        (Ok(result), Ok(())) => Ok(ExecuteResult { result, settled }),
+        (Err(error), _) | (_, Err(error)) => Err(SessionError::settled(error, settled)),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn begin_transaction(
     sessions: State<'_, Sessions>,
@@ -395,6 +440,11 @@ mod tests {
         result.ok().unwrap().result.rows[0][0].clone()
     }
 
+    async fn explained_value(slot: &Slot, params: &ConnectionParams) -> Value {
+        let result = execute(slot, params, "SELECT v FROM puffin_explain WHERE id = 1").await;
+        result.ok().unwrap().result.rows[0][0].clone()
+    }
+
     fn edit(value: &str) -> RowUpdate {
         RowUpdate {
             schema: "public".into(),
@@ -493,5 +543,41 @@ mod tests {
         assert!(warned[0].message.contains("no transaction in progress"), "{}", warned[0].message);
 
         assert_eq!(status(&tab, &p, "DROP TABLE puffin_tx").await, TxStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn explain_analyze_undoes_the_statement() {
+        let Some(p) = params() else { return };
+        let (tab, other) = (Slot::default(), Slot::default());
+
+        assert_eq!(status(&tab, &p, "DROP TABLE IF EXISTS puffin_explain").await, TxStatus::Idle);
+        assert_eq!(status(&tab, &p, "CREATE TABLE puffin_explain (id int PRIMARY KEY, v text)").await, TxStatus::Idle);
+        assert_eq!(status(&tab, &p, "INSERT INTO puffin_explain VALUES (1, 'a')").await, TxStatus::Idle);
+
+        // Outside a transaction the statement runs in one of its own, which rolls back
+        let analyzed = explain(&tab, &p, "EXPLAIN (ANALYZE, FORMAT JSON) UPDATE puffin_explain SET v = 'x'").await;
+        let analyzed = analyzed.ok().unwrap();
+        assert_eq!(analyzed.settled.transaction, TxStatus::Idle);
+        assert_eq!(analyzed.result.rows[0][0][0]["Plan"]["Node Type"], json!("ModifyTable"));
+        assert_eq!(explained_value(&tab, &p).await, json!("a"));
+
+        // Inside one, only the statement is undone: the transaction and its earlier work stay
+        assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
+        assert_eq!(status(&tab, &p, "UPDATE puffin_explain SET v = 'b'").await, TxStatus::Active);
+        let analyzed = explain(&tab, &p, "EXPLAIN ANALYZE UPDATE puffin_explain SET v = 'x'").await.ok().unwrap();
+        assert_eq!(analyzed.settled.transaction, TxStatus::Active);
+        assert_eq!(explained_value(&tab, &p).await, json!("b"));
+
+        // A failing statement leaves the transaction usable, as the savepoint takes the error with it
+        let failed = explain(&tab, &p, "EXPLAIN ANALYZE SELECT 1/0").await.err().unwrap();
+        assert_eq!(failed.transaction, TxStatus::Active);
+        assert_eq!(explained_value(&tab, &p).await, json!("b"));
+
+        assert_eq!(status(&tab, &p, "SELECT 1/0").await, TxStatus::Failed);
+        assert_eq!(explain(&tab, &p, "EXPLAIN ANALYZE SELECT 1").await.err().unwrap().transaction, TxStatus::Failed);
+        assert_eq!(end(&tab, false).await.ok().map(|s| s.transaction), Some(TxStatus::Idle));
+        assert_eq!(explained_value(&other, &p).await, json!("a"));
+
+        assert_eq!(status(&tab, &p, "DROP TABLE puffin_explain").await, TxStatus::Idle);
     }
 }

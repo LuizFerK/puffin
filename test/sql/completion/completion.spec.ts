@@ -970,6 +970,20 @@ describe("destructiveStatement", () => {
     expect(destructiveStatement("WITH old AS (SELECT 1) DELETE FROM users WHERE id IN (SELECT * FROM old)")).toBeNull()
   })
 
+  it("counts an EXPLAIN ANALYZE as the statement it runs", () => {
+    expect(destructiveStatement("EXPLAIN ANALYZE DELETE FROM users")).toBe("DELETE")
+    expect(destructiveStatement("explain (analyze, buffers) update users set name = 'x'")).toBe("UPDATE")
+    expect(destructiveStatement("EXPLAIN (ANALYZE true, FORMAT JSON) DELETE FROM users")).toBe("DELETE")
+    expect(destructiveStatement("SELECT 1; EXPLAIN ANALYSE DELETE FROM users")).toBe("DELETE")
+    expect(destructiveStatement("EXPLAIN ANALYZE DELETE FROM users WHERE id = 1")).toBeNull()
+  })
+
+  it("ignores an EXPLAIN that doesn't run its statement", () => {
+    expect(destructiveStatement("EXPLAIN DELETE FROM users")).toBeNull()
+    expect(destructiveStatement("EXPLAIN (ANALYZE off) DELETE FROM users")).toBeNull()
+    expect(destructiveStatement("EXPLAIN (VERBOSE) TRUNCATE users")).toBeNull()
+  })
+
   it("ignores statements that don't touch every row", () => {
     expect(destructiveStatement("SELECT * FROM users")).toBeNull()
     expect(destructiveStatement("SELECT 'delete from users'")).toBeNull()
