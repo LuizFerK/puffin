@@ -15,7 +15,7 @@ import { useSettingsStore } from "../stores/settingsStore"
 import { destructiveStatement } from "../sql/completion"
 
 const {
-  tabs, closedTabs, activeTab, loadError, loadWorkspace, flushWorkspace,
+  tabs, closedTabs, activeTab, loadError, loadWorkspace, startOverWorkspace, flushWorkspace,
   openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText, setTabSavedQuery,
   resolveConnectTarget,
   executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
@@ -43,6 +43,17 @@ const databaseOptions = computed(() => {
 watch(() => activeTab.value?.params.value, () => {
   if (activeTab.value) loadCatalog(activeTab.value)
 }, { immediate: true })
+
+const setAsideAt = ref("")
+const startOverError = ref("")
+async function startOver() {
+  startOverError.value = ""
+  try {
+    setAsideAt.value = await startOverWorkspace()
+  } catch (error) {
+    startOverError.value = String(error)
+  }
+}
 
 const editorHeight = ref(300)
 const editorRef = ref<InstanceType<typeof QueryEditor> | null>(null)
@@ -346,10 +357,20 @@ function connectionName(tab: ConsoleTab) {
   <div ref="consoleRoot" w-full h-full flex flex-col bg-gray-950 font-sans text-gray-300 relative>
     <div v-if="loadError" flex flex-col items-start gap-3 p-4>
       <p text-red-400>Could not load console drafts: {{ loadError }}</p>
-      <Button variant="secondary" @click="loadWorkspace">Retry</Button>
+      <p v-if="startOverError" text-red-400 text-sm>{{ startOverError }}</p>
+      <div flex gap-2>
+        <Button variant="secondary" @click="loadWorkspace">Retry</Button>
+        <Button
+          variant="danger" title="Moves the unreadable file aside, next to the new one, and opens an empty console"
+          @click="startOver"
+        >Start Over</Button>
+      </div>
     </div>
 
     <template v-else-if="activeTab">
+      <p v-if="setAsideAt" px-4 py-2 text-xs text-amber-400 border-b border-gray-800 shrink-0>
+        The unreadable console drafts were kept at {{ setAsideAt }}.
+      </p>
       <!-- Tabs -->
       <div flex items-center gap-1 px-2 border-b border-gray-800 bg-gray="900/40" shrink-0>
         <Tabs

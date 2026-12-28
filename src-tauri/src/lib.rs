@@ -1098,7 +1098,8 @@ pub fn run() {
             delete_backup,
             list_databases,
             console_workspace::load_console_workspace,
-            console_workspace::save_console_workspace
+            console_workspace::save_console_workspace,
+            console_workspace::set_aside_console_workspace
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -98,6 +98,22 @@ pub(crate) async fn save_console_workspace(app: AppHandle, workspace: Value) -> 
         .map_err(|e| format!("Could not save {WORKSPACE}: {e}"))
 }
 
+// Moves an unreadable workspace out of the way, keeping it next to the new one, so the console can start over
+fn set_aside_workspace(dir: &Path) -> io::Result<String> {
+    let name = format!("console-tabs-{:08x}.json.bak", rand::rngs::OsRng.next_u32());
+    fs::rename(dir.join(WORKSPACE), dir.join(&name))?;
+    Ok(dir.join(name).display().to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn set_aside_console_workspace(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || set_aside_workspace(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not move {WORKSPACE} aside: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +141,11 @@ mod tests {
         assert_eq!(fs::read(dir.join("queries.json")).unwrap(), legacy);
         fs::write(dir.join(WORKSPACE), b"invalid").unwrap();
         assert!(load_workspace(&dir).is_err());
+
+        // Setting it aside keeps its bytes and lets the console start over
+        let kept = set_aside_workspace(&dir).unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), b"invalid");
+        assert_eq!(load_workspace(&dir).unwrap().workspace, None);
         fs::remove_dir_all(dir).unwrap();
     }
 

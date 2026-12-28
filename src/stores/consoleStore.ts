@@ -269,8 +269,9 @@ const hasUnsavedDrafts = () => revision !== savedRevision
 
 async function flushWorkspace(): Promise<boolean> {
   clearTimeout(saveTimer)
+  // A save in flight may predate the latest changes, or fail where a new attempt succeeds
   if (saving) {
-    if (!await saving) return false
+    await saving
     return flushWorkspace()
   }
   if (!hasUnsavedDrafts()) return true
@@ -307,6 +308,14 @@ function newDraft(
 ): Draft {
   const used = [...tabs.value, ...closedTabs.value].map((draft) => draft.number)
   return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId, database, savedQueryId }
+}
+
+// Moves an unreadable console-tabs.json aside and starts with a new workspace; returns where the old file went
+async function startOverWorkspace() {
+  const keptAt = await invoke<string>("set_aside_console_workspace")
+  loadError.value = ""
+  await loadWorkspace()
+  return keptAt
 }
 
 function loadWorkspace() {
@@ -693,7 +702,7 @@ export type ConsoleTab = Tab
 
 export function useConsoleStore() {
   return {
-    tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, hasUnsavedDrafts, flushWorkspace,
+    tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, startOverWorkspace, hasUnsavedDrafts, flushWorkspace,
     selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabSavedQuery, setTabConnection,
     setTabDatabase, resolveConnectTarget, executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits,
     hasOpenTransaction, hasOpenTransactions, selectResult, setResultPinned, closeResult,

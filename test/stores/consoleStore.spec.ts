@@ -449,6 +449,38 @@ describe("console tabs", () => {
     expect(disk).toMatchObject({ open: [{ queryText: "SELECT 'not lost'" }] })
   })
 
+  it("retries a save that failed while another caller waited for it", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    // Only the first attempt fails, as with a transient error
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementationOnce(async () => { throw new Error("Busy") })
+    invoke.mockImplementation(fallback)
+    store.setQueryText(tab.id, "SELECT 'first'")
+    const first = store.flushWorkspace()
+    const second = store.flushWorkspace()
+    expect(await first).toBe(false)
+    expect(await second).toBe(true)
+    expect(disk).toMatchObject({ open: [{ queryText: "SELECT 'first'" }] })
+  })
+
+  it("starts over from an invalid workspace after setting the file aside", async () => {
+    disk = { version: 2, open: [{ id: "old", queryText: "keep this" }] }
+    const store = await importStore()
+    await store.loadWorkspace()
+    expect(store.loadError.value).toContain("Invalid or unsupported")
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command, params) => {
+      if (command !== "set_aside_console_workspace") return fallback(command, params)
+      disk = null
+      return "/data/console-tabs-1.json.bak"
+    })
+    expect(await store.startOverWorkspace()).toBe("/data/console-tabs-1.json.bak")
+    expect(store.loadError.value).toBe("")
+    expect(store.tabs.value).toHaveLength(1)
+  })
+
   it("does not replace an invalid workspace with a blank one", async () => {
     disk = { version: 2, open: [{ id: "old", queryText: "keep this" }] }
     const store = await importStore()
