@@ -2,7 +2,7 @@ import type { DatabaseSchema, TableInfo } from "../../types"
 import { analyze, type Suggestion } from "./context"
 import { FUNCTIONS, RESERVED } from "./keywords"
 import { sameIdentifier, type Scope, type ScopeEntry } from "./scope"
-import { splitStatements } from "./statement"
+import { buildStructure, levelTokens, splitStatements } from "./statement"
 import { isWord } from "./tokenizer"
 
 export type ItemKind =
@@ -253,3 +253,25 @@ const SCHEMA_CHANGING = ["CREATE", "ALTER", "DROP", "GRANT", "REVOKE"]
 /** Whether running `sql` can change which tables and columns completion should offer. */
 export const changesSchema = (sql: string) =>
   splitStatements(sql).some((s) => isWord(s.tokens[0], ...SCHEMA_CHANGING))
+
+export type DestructiveStatement = "UPDATE" | "DELETE" | "TRUNCATE"
+
+const MAIN_VERBS = ["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"]
+
+/** The first statement in `sql` that changes every row of a table: UPDATE or DELETE without WHERE, or TRUNCATE. */
+export function destructiveStatement(sql: string): DestructiveStatement | null {
+  for (const { tokens } of splitStatements(sql)) {
+    const structure = buildStructure(tokens)
+    // Each parenthesized level on its own: a WHERE in a subquery doesn't filter the statement around
+    // it, and a data-modifying CTE like WITH x AS (DELETE FROM t) needs its own
+    for (const group of structure.groups) {
+      const level = levelTokens(structure, group)
+      const verb = isWord(level[0], "WITH") ? level.find((t) => isWord(t, ...MAIN_VERBS)) : level[0]
+      if (isWord(verb, "TRUNCATE")) return "TRUNCATE"
+      if (isWord(verb, "UPDATE", "DELETE") && !level.some((t) => isWord(t, "WHERE"))) {
+        return verb!.upper as DestructiveStatement
+      }
+    }
+  }
+  return null
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { changesSchema } from "../../../src/sql/completion"
+import { changesSchema, destructiveStatement } from "../../../src/sql/completion"
 import {
   FUNCTIONS,
   STATEMENT_KEYWORDS,
@@ -948,5 +948,31 @@ describe("changesSchema", () => {
   it("ignores queries and data changes", () => {
     expect(changesSchema("SELECT 'create table'")).toBe(false)
     expect(changesSchema("UPDATE t SET a = 1")).toBe(false)
+  })
+})
+
+describe("destructiveStatement", () => {
+  it("flags UPDATE and DELETE without a WHERE, and TRUNCATE", () => {
+    expect(destructiveStatement("update users set name = 'x'")).toBe("UPDATE")
+    expect(destructiveStatement("DELETE FROM users")).toBe("DELETE")
+    expect(destructiveStatement("DELETE FROM users USING orders")).toBe("DELETE")
+    expect(destructiveStatement("TRUNCATE users")).toBe("TRUNCATE")
+    expect(destructiveStatement("SELECT 1; DELETE FROM users")).toBe("DELETE")
+  })
+
+  it("only counts a WHERE at the statement's own level", () => {
+    expect(destructiveStatement("UPDATE users SET id = (SELECT max(id) FROM orders WHERE total > 0)")).toBe("UPDATE")
+    expect(destructiveStatement("WITH old AS (SELECT id FROM users WHERE id < 10) DELETE FROM orders")).toBe("DELETE")
+    expect(destructiveStatement("UPDATE users SET name = 'x' -- WHERE id = 1")).toBe("UPDATE")
+    expect(destructiveStatement("WITH moved AS (DELETE FROM users RETURNING *) SELECT * FROM moved")).toBe("DELETE")
+    expect(destructiveStatement("WITH moved AS (DELETE FROM users WHERE id = 1 RETURNING *) SELECT * FROM moved")).toBeNull()
+    expect(destructiveStatement("DELETE FROM users WHERE id = 1")).toBeNull()
+    expect(destructiveStatement("WITH old AS (SELECT 1) DELETE FROM users WHERE id IN (SELECT * FROM old)")).toBeNull()
+  })
+
+  it("ignores statements that don't touch every row", () => {
+    expect(destructiveStatement("SELECT * FROM users")).toBeNull()
+    expect(destructiveStatement("SELECT 'delete from users'")).toBeNull()
+    expect(destructiveStatement("INSERT INTO users VALUES (1) ON CONFLICT (id) DO UPDATE SET name = 'x'")).toBeNull()
   })
 })

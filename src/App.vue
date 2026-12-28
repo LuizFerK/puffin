@@ -8,13 +8,15 @@ import { NAV_ITEMS, SETTINGS_ITEM } from "./navigation"
 import { useSettingsStore } from "./stores/settingsStore"
 import { useConsoleStore } from "./stores/consoleStore"
 import Button from "./components/Button.vue"
+import Modal from "./components/Modal.vue"
 import { zoomIn, zoomOut, resetZoom, toggleFullscreen } from "./helpers/windowHelpers"
 
 const router = useRouter()
 const navbarVisible = ref(true)
 const { loadSettings } = useSettingsStore()
-const { flushWorkspace, saveError, hasUnsavedDrafts } = useConsoleStore()
+const { flushWorkspace, saveError, hasUnsavedDrafts, hasOpenTransactions } = useConsoleStore()
 const closeError = ref(false)
+const confirmRollback = ref(false)
 let closeListener: Promise<UnlistenFn> | undefined
 let checkingClose = false
 
@@ -22,26 +24,43 @@ watch(saveError, (error) => {
   if (!error) closeError.value = false
 })
 
+// Saves the console drafts first; false keeps the window open
+async function saveBeforeClose() {
+  // Closing again after a failed save means quitting anyway; otherwise a persistent failure traps the window
+  if (closeError.value) return true
+  checkingClose = true
+  try {
+    if (hasUnsavedDrafts() && !await flushWorkspace()) {
+      closeError.value = true
+      return false
+    }
+    return true
+  } finally {
+    checkingClose = false
+  }
+}
+
 onMounted(() => {
   void loadSettings()
   closeListener = getCurrentWindow().onCloseRequested(async (event) => {
-    if (checkingClose) {
+    if (checkingClose || confirmRollback.value) {
       event.preventDefault()
       return
     }
-    // Closing again after a failed save means quitting anyway; otherwise a persistent failure traps the window
-    if (closeError.value) return
-    checkingClose = true
-    try {
-      if (hasUnsavedDrafts() && !await flushWorkspace()) {
-        closeError.value = true
-        event.preventDefault()
-      }
-    } finally {
-      checkingClose = false
+    // Console sessions end with the app, so the server rolls back their open transactions
+    if (hasOpenTransactions()) {
+      event.preventDefault()
+      confirmRollback.value = true
+      return
     }
+    if (!await saveBeforeClose()) event.preventDefault()
   })
 })
+
+async function rollBackAndQuit() {
+  confirmRollback.value = false
+  if (await saveBeforeClose()) await getCurrentWindow().destroy()
+}
 
 function handleWindowShortcuts(e: KeyboardEvent) {
   if (e.key === "F11") {
@@ -113,6 +132,16 @@ onUnmounted(() => {
         <RouterView />
       </div>
     </div>
+
+    <Modal :open="confirmRollback" title="Quit with open transactions?" @close="confirmRollback = false">
+      <p text-sm text-gray-400>
+        Some console tabs have an open transaction. Quitting Puffin rolls back their uncommitted changes.
+      </p>
+      <template #footer>
+        <Button variant="secondary" @click="confirmRollback = false">Cancel</Button>
+        <Button variant="danger" @click="rollBackAndQuit">Roll Back and Quit</Button>
+      </template>
+    </Modal>
   </div>
 </template>
 

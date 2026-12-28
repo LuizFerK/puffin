@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -17,6 +17,7 @@ use tokio_postgres::{config::SslMode, types::Type};
 
 mod console_workspace;
 mod decode;
+mod sessions;
 
 // Rows beyond this are dropped before reaching the UI
 const MAX_ROWS: usize = 500;
@@ -64,7 +65,7 @@ fn decrypt_password(encrypted: String) -> Result<String, String> {
     String::from_utf8(plaintext).map_err(|e| format!("UTF-8 decode failed: {}", e))
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq)]
 struct ConnectionParams {
     host: String,
     port: u16,
@@ -497,7 +498,8 @@ fn libpq_ssl_mode(require: bool) -> &'static str {
     }
 }
 
-// Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require
+// Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require.
+// Also used to cancel queries, which opens a second connection to the server
 fn tls_connector() -> Result<MakeTlsConnector, PgError> {
     let connector = native_tls::TlsConnector::builder()
         .danger_accept_invalid_certs(true)
@@ -506,7 +508,29 @@ fn tls_connector() -> Result<MakeTlsConnector, PgError> {
     Ok(MakeTlsConnector::new(connector))
 }
 
+// Bounds the whole handshake; tokio-postgres's connect_timeout only covers the TCP connect, per address
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
 async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
+    connect_within(connection, CONNECT_TIMEOUT).await
+}
+
+async fn connect_within(
+    connection: ConnectionParams,
+    timeout: Duration,
+) -> Result<tokio_postgres::Client, PgError> {
+    let target = format!("{}:{}", connection.host, connection.port);
+    tokio::time::timeout(timeout, establish(connection))
+        .await
+        .unwrap_or_else(|_| {
+            Err(PgError {
+                detail: format!("Timed out connecting to {target} after {timeout:?}"),
+                hint: Some("Check that the server is running and reachable from this machine.".into()),
+            })
+        })
+}
+
+async fn establish(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
     // Built field by field so empty passwords and values with spaces need no escaping
     let mut config = tokio_postgres::Config::new();
     config
@@ -534,16 +558,29 @@ async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client,
     Ok(client)
 }
 
-#[tauri::command]
-async fn execute_query(connection: ConnectionParams, sql: String) -> Result<QueryResult, PgError> {
-    let client = connect(connection).await?;
-
+async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, PgError> {
     let start = Instant::now();
 
     let statement = client
-        .prepare(&sql)
+        .prepare(sql)
         .await
         .map_err(|e| format_pg_error(&e))?;
+
+    // Commands without a result set report the rows they touched only in their command tag
+    if statement.columns().is_empty() {
+        let affected = client
+            .execute(&statement, &[])
+            .await
+            .map_err(|e| format_pg_error(&e))?;
+        return Ok(QueryResult {
+            columns: vec![],
+            column_meta: vec![],
+            tables: vec![],
+            rows: vec![],
+            row_count: affected as usize,
+            elapsed_ms: start.elapsed().as_millis(),
+        });
+    }
 
     let mut table_oids: Vec<u32> = statement
         .columns()
@@ -556,7 +593,7 @@ async fn execute_query(connection: ConnectionParams, sql: String) -> Result<Quer
     // tokio-postgres pipelines both queries, so the catalog lookup adds no round trip
     let (rows, (catalog, catalog_tables)) = tokio::try_join!(
         client.query(&statement, &[]),
-        fetch_column_sources(&client, table_oids),
+        fetch_column_sources(client, table_oids),
     )
     .map_err(|e| format_pg_error(&e))?;
 
@@ -568,7 +605,9 @@ async fn execute_query(connection: ConnectionParams, sql: String) -> Result<Quer
         .map(|c| c.name().to_string())
         .collect();
 
-    let rows = &rows[..rows.len().min(MAX_ROWS)];
+    // The full count, so the UI can tell when only the first MAX_ROWS are shown
+    let row_count = rows.len();
+    let rows = &rows[..row_count.min(MAX_ROWS)];
     let (column_meta, tables) = describe_result(statement.columns(), &catalog, &catalog_tables, rows);
 
     Ok(QueryResult {
@@ -576,21 +615,18 @@ async fn execute_query(connection: ConnectionParams, sql: String) -> Result<Quer
         column_meta,
         tables,
         rows: rows.iter().map(row_to_json).collect(),
-        row_count: rows.len(),
+        row_count,
         elapsed_ms,
     })
 }
 
-#[tauri::command]
-async fn apply_cell_edits(
-    connection: ConnectionParams,
-    edits: Vec<RowUpdate>,
+// Runs inside a transaction or savepoint the caller opens, which rolls back every update on error
+async fn update_rows(
+    client: &tokio_postgres::Client,
+    edits: &[RowUpdate],
 ) -> Result<Vec<Vec<serde_json::Value>>, PgError> {
-    let mut client = connect(connection).await?;
-    let tx = client.transaction().await.map_err(|e| format_pg_error(&e))?;
-
     let mut updated = Vec::with_capacity(edits.len());
-    for edit in &edits {
+    for edit in edits {
         // Typed params skip the implicit prepare round trip; every value is sent as text
         let params: Vec<(&(dyn tokio_postgres::types::ToSql + Sync), Type)> = edit
             .set
@@ -599,12 +635,11 @@ async fn apply_cell_edits(
             .map(|c| (&c.value as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT))
             .collect();
 
-        let rows = tx
+        let rows = client
             .query_typed(&build_update_sql(edit), &params)
             .await
             .map_err(|e| format_pg_error(&e))?;
 
-        // Dropping the transaction on early return rolls back every update in the batch
         if rows.len() != 1 {
             return Err(PgError {
                 detail: format!(
@@ -619,8 +654,6 @@ async fn apply_cell_edits(
 
         updated.push(row_to_json(&rows[0]));
     }
-
-    tx.commit().await.map_err(|e| format_pg_error(&e))?;
 
     Ok(updated)
 }
@@ -663,6 +696,22 @@ async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, PgErro
         tables: group_tables(rows),
         search_path: path_row.get("path"),
     })
+}
+
+// Databases on the connection's server that it can switch to
+#[tauri::command]
+async fn list_databases(connection: ConnectionParams) -> Result<Vec<String>, PgError> {
+    let client = connect(connection).await?;
+    let rows = client
+        .query(
+            "SELECT datname FROM pg_database
+             WHERE NOT datistemplate AND datallowconn AND has_database_privilege(datname, 'CONNECT')
+             ORDER BY datname",
+            &[],
+        )
+        .await
+        .map_err(|e| format_pg_error(&e))?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 
 // --- Backups ---
@@ -976,17 +1025,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
+        .manage(sessions::Sessions::default())
         .invoke_handler(tauri::generate_handler![
             encrypt_password,
             decrypt_password,
-            execute_query,
-            apply_cell_edits,
+            sessions::execute_query,
+            sessions::apply_cell_edits,
+            sessions::begin_transaction,
+            sessions::end_transaction,
+            sessions::cancel_query,
+            sessions::close_session,
             preview_cell_edits,
             fetch_schema,
             get_backups_dir,
             create_backup,
             restore_backup,
             delete_backup,
+            list_databases,
             console_workspace::load_console_workspace,
             console_workspace::save_console_workspace
         ])
@@ -1004,6 +1059,23 @@ mod tests {
             data_type: data_type.into(),
             value: value.map(String::from),
         }
+    }
+
+    // The listener completes the TCP handshake but never answers the startup message
+    #[tokio::test]
+    async fn connecting_times_out_when_the_server_never_answers() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connection = ConnectionParams {
+            host: "127.0.0.1".into(),
+            port,
+            database: "postgres".into(),
+            username: "postgres".into(),
+            password: None,
+            ssl: false,
+        };
+        let error = connect_within(connection, Duration::from_millis(200)).await.err().unwrap();
+        assert_eq!(error.detail, format!("Timed out connecting to 127.0.0.1:{port} after 200ms"));
     }
 
     #[test]

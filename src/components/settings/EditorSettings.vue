@@ -2,7 +2,7 @@
 import Switch from "../Switch.vue"
 import { useSettingsStore } from "../../stores/settingsStore"
 
-const { vimMode, updateVimMode } = useSettingsStore()
+const { vimMode, updateVimMode, confirmDestructive, updateConfirmDestructive } = useSettingsStore()
 </script>
 
 <template>
@@ -23,6 +23,17 @@ const { vimMode, updateVimMode } = useSettingsStore()
           </div>
         </div>
         <Switch :model-value="vimMode" @update:model-value="updateVimMode" />
+      </label>
+
+      <!-- Destructive query confirmation -->
+      <label flex items-center justify-between gap-4 px-5 py-4 border-t border-gray-800 cursor-pointer select-none>
+        <div>
+          <div text-sm font-medium text-gray-200 mb-1>Confirm destructive queries</div>
+          <div text-xs text-gray-500>
+            Ask before running UPDATE or DELETE without WHERE, or TRUNCATE
+          </div>
+        </div>
+        <Switch :model-value="confirmDestructive" @update:model-value="updateConfirmDestructive" />
       </label>
     </div>
   </section>

@@ -14,6 +14,8 @@ export interface SavedQuery {
   id: number
   name: string
   connectionName: string
+  // Missing in entries saved before the console could switch databases
+  database?: string
   date: string
   code: string
 }
@@ -21,6 +23,8 @@ export interface SavedQuery {
 export interface HistoryQuery {
   id: number
   connectionName: string
+  // Missing in entries saved before the console could switch databases
+  database?: string
   timestamp: number
   code: string
 }
@@ -84,6 +88,9 @@ export interface PgError {
   detail: string
   hint: string | null
 }
+
+// Transaction state of a console tab's session; "failed" only accepts a rollback
+export type TxStatus = "idle" | "active" | "failed"
 
 export interface ColumnInfo {
   name: string

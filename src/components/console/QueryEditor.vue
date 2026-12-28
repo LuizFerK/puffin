@@ -9,6 +9,7 @@ import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
+import { defineExCommand, forwardDeadKeys } from "../../helpers/vimCommands"
 
 self.MonacoEnvironment = {
   // The cell viewer edits JSON, whose language service runs in its own worker
@@ -17,12 +18,21 @@ self.MonacoEnvironment = {
   },
 }
 
+// A vim ex command run against the current tab; `prefix` is its shortest accepted abbreviation
+export interface ConsoleExCommand {
+  name: string
+  prefix: string
+  // Returns a message for the vim status bar, if any
+  run: (tabId: string, args: string) => string | undefined
+}
+
 const props = defineProps<{
   tabId: string
   tabIds: string[]
   modelValue: string
   schema: DatabaseSchema | null
   height: number
+  exCommands: ConsoleExCommand[]
 }>()
 
 const emit = defineEmits<{
@@ -79,12 +89,17 @@ let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
 const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
 let vim: { dispose(): void } | null = null
+let disposeExCommands: (() => void)[] = []
+let disposeDeadKeys: (() => void) | null = null
 
 // The mode badge is rendered by VimStatusBar; the rest of monaco-vim's status bar stays as is
 class ModeAwareStatusBar extends StatusBar {
   setMode(ev: VimModeState) {
     vimModeState.value = ev
   }
+
+  // VimStatusBar's v-show already handles visibility, and monaco-vim's inline `display: block` would break its flex layout
+  toggleVisibility() {}
 }
 
 function applyTheme() {
@@ -161,6 +176,11 @@ onMounted(() => {
     if (currentId) emit("formatQuery", currentId)
   })
 
+  disposeDeadKeys = forwardDeadKeys(editor, () => vim)
+
+  disposeExCommands = props.exCommands.map(({ name, prefix, run }) =>
+    defineExCommand(editor!, name, prefix, (args) => (currentId ? run(currentId, args) : undefined)),
+  )
   setVimMode(vimMode.value)
 })
 
@@ -180,6 +200,8 @@ watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel
 onBeforeUnmount(() => {
   // vim hooks into the editor's listeners, so it goes before the editor
   vim?.dispose()
+  for (const dispose of disposeExCommands) dispose()
+  disposeDeadKeys?.()
   querySelector?.dispose()
   schemaCompletion?.dispose()
   editor?.dispose()

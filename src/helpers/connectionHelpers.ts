@@ -8,6 +8,8 @@ export const connectionLabel = (conn: Connection) =>
 
 export const connectionColor = (index: number) => COLORS[index % COLORS.length]
 
+export type ConnectionParams = ReturnType<typeof toConnectionParams>
+
 // Shape expected by the backend's ConnectionParams
 export function toConnectionParams(conn: Connection) {
   return {

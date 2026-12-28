@@ -49,6 +49,7 @@ const DEFAULT_SYNTAX_COLORS: SyntaxColors = {
 const DEFAULT_HISTORY_MAX_COUNT = 50
 const DEFAULT_HISTORY_RETENTION: HistoryRetention = "forever"
 const DEFAULT_VIM_MODE = false
+const DEFAULT_CONFIRM_DESTRUCTIVE = true
 
 const STORE_FILE = "settings.json"
 
@@ -56,6 +57,7 @@ const syntaxColors = ref<SyntaxColors>({ ...DEFAULT_SYNTAX_COLORS })
 const historyMaxCount = ref(DEFAULT_HISTORY_MAX_COUNT)
 const historyRetention = ref<HistoryRetention>(DEFAULT_HISTORY_RETENTION)
 const vimMode = ref(DEFAULT_VIM_MODE)
+const confirmDestructive = ref(DEFAULT_CONFIRM_DESTRUCTIVE)
 const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
@@ -66,6 +68,7 @@ async function persist() {
   await s.set("historyMaxCount", historyMaxCount.value)
   await s.set("historyRetention", historyRetention.value)
   await s.set("vimMode", vimMode.value)
+  await s.set("confirmDestructive", confirmDestructive.value)
 }
 
 async function loadSettings() {
@@ -90,6 +93,11 @@ async function loadSettings() {
   const rawVimMode = await s.get<boolean>("vimMode")
   if (rawVimMode != null) {
     vimMode.value = rawVimMode
+  }
+
+  const rawConfirmDestructive = await s.get<boolean>("confirmDestructive")
+  if (rawConfirmDestructive != null) {
+    confirmDestructive.value = rawConfirmDestructive
   }
 
   loaded.value = true
@@ -132,13 +140,23 @@ async function updateVimMode(enabled: boolean) {
   await persist()
 }
 
-const isEditorDefault = computed(() => vimMode.value === DEFAULT_VIM_MODE)
+async function updateConfirmDestructive(enabled: boolean) {
+  confirmDestructive.value = enabled
+  await persist()
+}
+
+const isEditorDefault = computed(
+  () =>
+    vimMode.value === DEFAULT_VIM_MODE &&
+    confirmDestructive.value === DEFAULT_CONFIRM_DESTRUCTIVE,
+)
 
 async function resetAllSettings() {
   syntaxColors.value = { ...DEFAULT_SYNTAX_COLORS }
   historyMaxCount.value = DEFAULT_HISTORY_MAX_COUNT
   historyRetention.value = DEFAULT_HISTORY_RETENTION
   vimMode.value = DEFAULT_VIM_MODE
+  confirmDestructive.value = DEFAULT_CONFIRM_DESTRUCTIVE
   await persist()
 }
 
@@ -150,6 +168,7 @@ export function useSettingsStore() {
     historyRetention,
     isHistoryDefault,
     vimMode,
+    confirmDestructive,
     isEditorDefault,
     loaded,
     loadSettings,
@@ -159,6 +178,7 @@ export function useSettingsStore() {
     updateHistoryRetention,
     resetHistorySettings,
     updateVimMode,
+    updateConfirmDestructive,
     resetAllSettings,
   }
 }

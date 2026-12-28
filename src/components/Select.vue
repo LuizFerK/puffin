@@ -13,8 +13,7 @@ const props = defineProps<{
   options: Option[]
   disabled?: boolean
   ariaLabel?: string
-  // Which trigger edge the dropdown lines up with; "start" lets it grow rightwards
-  align?: "start" | "end"
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -47,7 +46,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 </script>
 
 <template>
-  <div ref="selectRef" class="select-root" relative>
+  <div ref="selectRef" class="select-root" :class="{ 'select--compact': compact }" relative>
     <!-- Trigger -->
     <button
       @click="toggle"
@@ -73,7 +72,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 
     <!-- Dropdown -->
     <Transition name="dropdown">
-      <div v-if="isOpen && !disabled" class="select-dropdown" :class="{ 'select-dropdown--start': align === 'start' }">
+      <div v-if="isOpen && !disabled" class="select-dropdown">
         <template v-for="(opt, index) in options" :key="opt.value">
           <div v-if="opt.group && opt.group !== options[index - 1]?.group" class="select-group">
             {{ opt.group }}
@@ -166,10 +165,34 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   overflow-y: auto;
 }
 
-.select-dropdown--start {
-  left: 0;
-  right: auto;
+.select--compact .select-trigger {
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  min-width: 0;
 }
+
+.select--compact .select-trigger > span {
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.select--compact .select-option {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.select--compact .select-group {
+  padding: 5px 8px 2px;
+  font-size: 11px;
+}
+
+.select--compact .select-dot {
+  width: 6px;
+  height: 6px;
+}
+
 
 .select-option {
   display: flex;

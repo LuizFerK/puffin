@@ -31,7 +31,7 @@ onMounted(async () => {
 const activeQueryId = ref<number | null>(null)
 
 async function copyQuery(query: HistoryQuery) {
-  await openQueryInConsole(query.code, query.connectionName)
+  await openQueryInConsole(query.code, query.connectionName, query.database)
   router.push("/")
 }
 

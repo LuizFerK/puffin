@@ -24,10 +24,32 @@ defineProps<{
         text-gray-400
         shrink-0
       >
-        <div i-lucide-code-2 text-sm></div>
-        <span font-medium text-gray-400>{{
+        <div i-lucide-code-2 text-sm shrink-0></div>
+        <span font-medium text-gray-400 truncate>{{
           query ? formatDateTime(query.timestamp) : "Hover a query to preview"
         }}</span>
+        <div
+          v-if="query"
+          ml-auto
+          flex
+          items-center
+          gap-1.5
+          min-w-0
+          text-gray-500
+          :title="
+            query.database
+              ? `${query.connectionName} / ${query.database}`
+              : query.connectionName
+          "
+        >
+          <div i-lucide-server shrink-0></div>
+          <span truncate>{{ query.connectionName }}</span>
+          <template v-if="query.database">
+            <span text-gray-700>/</span>
+            <div i-lucide-database shrink-0></div>
+            <span truncate>{{ query.database }}</span>
+          </template>
+        </div>
       </div>
 
       <!-- Editor Content -->

@@ -1,0 +1,445 @@
+// One long-lived connection per console tab, so BEGIN, SET and temporary tables carry over
+// between executions instead of vanishing with a connection per query.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use serde::Serialize;
+use tauri::State;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, Notify};
+use tokio_postgres::{error::SqlState, CancelToken, Client, NoTls, SimpleQueryMessage};
+
+use crate::{
+    connect, format_pg_error, run_query, tls_connector, update_rows, ConnectionParams, PgError,
+    QueryResult, RowUpdate,
+};
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TxStatus {
+    Idle,
+    Active,
+    // An error inside a transaction block: everything but ROLLBACK fails until it ends
+    Failed,
+}
+
+struct Session {
+    client: Client,
+    params: ConnectionParams,
+    // Last status reported to the UI, so a dropped connection can tell whether work was lost
+    status: TxStatus,
+}
+
+#[derive(Default)]
+struct Slot {
+    session: AsyncMutex<Option<Session>>,
+    // Outside the session lock, which a running query holds
+    cancel: Mutex<Option<(CancelToken, bool)>>,
+    // A connection still being opened has no server process to signal, so cancelling drops it
+    abort_connect: Notify,
+}
+
+#[derive(Default)]
+pub(crate) struct Sessions(Mutex<HashMap<String, Arc<Slot>>>);
+
+impl Sessions {
+    fn slot(&self, id: &str) -> Arc<Slot> {
+        self.0.lock().unwrap().entry(id.to_owned()).or_default().clone()
+    }
+
+    fn existing(&self, id: &str) -> Option<Arc<Slot>> {
+        self.0.lock().unwrap().get(id).cloned()
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct SessionError {
+    #[serde(flatten)]
+    error: PgError,
+    transaction: TxStatus,
+}
+
+impl SessionError {
+    fn new(error: PgError, transaction: TxStatus) -> Self {
+        SessionError { error, transaction }
+    }
+}
+
+fn lost_transaction() -> SessionError {
+    SessionError::new(
+        PgError {
+            detail: "The connection was lost, so the server rolled back the open transaction".into(),
+            hint: Some("Run the transaction again from its BEGIN.".into()),
+        },
+        TxStatus::Idle,
+    )
+}
+
+// Opens the tab's session on first use, or after its connection dropped
+async fn open<'a>(
+    slot: &'a Slot,
+    params: &ConnectionParams,
+) -> Result<MutexGuard<'a, Option<Session>>, SessionError> {
+    let mut guard = slot.session.lock().await;
+    if let Some(session) = guard.as_ref() {
+        if session.client.is_closed() {
+            let lost = session.status != TxStatus::Idle;
+            *guard = None;
+            if lost {
+                return Err(lost_transaction());
+            }
+        } else if session.params != *params {
+            // The UI ends transactions before switching targets; this guards against a stale tab
+            if session.status != TxStatus::Idle {
+                return Err(SessionError::new(
+                    PgError::new("This tab still has an open transaction on another connection"),
+                    session.status,
+                ));
+            }
+            *guard = None;
+        }
+    }
+    if guard.is_none() {
+        // Created before the stale token is cleared, so a cancel that finds no token still lands here
+        let aborted = slot.abort_connect.notified();
+        *slot.cancel.lock().unwrap() = None;
+        let client = tokio::select! {
+            client = connect(params.clone()) => client.map_err(|e| SessionError::new(e, TxStatus::Idle))?,
+            () = aborted => {
+                return Err(SessionError::new(PgError::new("Connecting was cancelled"), TxStatus::Idle))
+            }
+        };
+        *slot.cancel.lock().unwrap() = Some((client.cancel_token(), params.ssl));
+        *guard = Some(Session { client, params: params.clone(), status: TxStatus::Idle });
+    }
+    Ok(guard)
+}
+
+// Outside a transaction block every statement is its own transaction, so both timestamps match;
+// inside one, now() is when the block began. In a failed block the check itself is rejected.
+async fn transaction_status(client: &Client) -> TxStatus {
+    match client.simple_query("SELECT now() <> statement_timestamp()").await {
+        Ok(messages) => {
+            let in_block = messages.iter().any(|message| {
+                matches!(message, SimpleQueryMessage::Row(row) if row.get(0) == Some("t"))
+            });
+            if in_block {
+                TxStatus::Active
+            } else {
+                TxStatus::Idle
+            }
+        }
+        Err(e) if e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => TxStatus::Failed,
+        Err(_) => TxStatus::Idle,
+    }
+}
+
+// Records the status after a command; a connection that dropped mid-transaction is reported as lost
+async fn settle(guard: &mut Option<Session>) -> Result<TxStatus, SessionError> {
+    let Some(session) = guard.as_mut() else {
+        return Ok(TxStatus::Idle);
+    };
+    let status = transaction_status(&session.client).await;
+    if session.client.is_closed() {
+        let lost = session.status != TxStatus::Idle;
+        *guard = None;
+        return if lost { Err(lost_transaction()) } else { Ok(TxStatus::Idle) };
+    }
+    session.status = status;
+    Ok(status)
+}
+
+#[derive(Serialize)]
+pub(crate) struct ExecuteResult {
+    #[serde(flatten)]
+    result: QueryResult,
+    transaction: TxStatus,
+}
+
+#[tauri::command]
+pub(crate) async fn execute_query(
+    sessions: State<'_, Sessions>,
+    session_id: String,
+    connection: ConnectionParams,
+    sql: String,
+) -> Result<ExecuteResult, SessionError> {
+    execute(&sessions.slot(&session_id), &connection, &sql).await
+}
+
+async fn execute(slot: &Slot, connection: &ConnectionParams, sql: &str) -> Result<ExecuteResult, SessionError> {
+    let mut guard = open(slot, connection).await?;
+    let result = run_query(&guard.as_ref().unwrap().client, sql).await;
+    let transaction = settle(&mut guard).await?;
+    match result {
+        Ok(result) => Ok(ExecuteResult { result, transaction }),
+        Err(error) => Err(SessionError::new(error, transaction)),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct AppliedEdits {
+    rows: Vec<Vec<serde_json::Value>>,
+    transaction: TxStatus,
+}
+
+const EDITS_SAVEPOINT: &str = "puffin_cell_edits";
+
+// Inside an open transaction the edits join it through a savepoint, so they commit or roll back
+// with it; otherwise they get a transaction of their own.
+#[tauri::command]
+pub(crate) async fn apply_cell_edits(
+    sessions: State<'_, Sessions>,
+    session_id: String,
+    connection: ConnectionParams,
+    edits: Vec<RowUpdate>,
+) -> Result<AppliedEdits, SessionError> {
+    apply(&sessions.slot(&session_id), &connection, &edits).await
+}
+
+async fn apply(
+    slot: &Slot,
+    connection: &ConnectionParams,
+    edits: &[RowUpdate],
+) -> Result<AppliedEdits, SessionError> {
+    let mut guard = open(slot, connection).await?;
+    let session = guard.as_ref().unwrap();
+    let (begin, end, undo) = match session.status {
+        TxStatus::Idle => ("BEGIN".into(), "COMMIT".into(), "ROLLBACK".into()),
+        TxStatus::Active => (
+            format!("SAVEPOINT {EDITS_SAVEPOINT}"),
+            format!("RELEASE SAVEPOINT {EDITS_SAVEPOINT}"),
+            format!("ROLLBACK TO SAVEPOINT {EDITS_SAVEPOINT}; RELEASE SAVEPOINT {EDITS_SAVEPOINT}"),
+        ),
+        TxStatus::Failed => {
+            return Err(SessionError::new(
+                PgError::new("The open transaction has failed. Roll it back before applying edits."),
+                TxStatus::Failed,
+            ))
+        }
+    };
+
+    let client = &session.client;
+    let rows = match client.batch_execute(&begin).await {
+        Ok(()) => update_rows(client, edits).await,
+        Err(e) => Err(format_pg_error(&e)),
+    };
+    let ended = client
+        .batch_execute(if rows.is_ok() { &end } else { &undo })
+        .await
+        .map_err(|e| format_pg_error(&e));
+    let transaction = settle(&mut guard).await?;
+    match (rows, ended) {
+        (Ok(rows), Ok(())) => Ok(AppliedEdits { rows, transaction }),
+        (Err(error), _) | (_, Err(error)) => Err(SessionError::new(error, transaction)),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn begin_transaction(
+    sessions: State<'_, Sessions>,
+    session_id: String,
+    connection: ConnectionParams,
+) -> Result<TxStatus, SessionError> {
+    begin(&sessions.slot(&session_id), &connection).await
+}
+
+async fn begin(slot: &Slot, connection: &ConnectionParams) -> Result<TxStatus, SessionError> {
+    let mut guard = open(slot, connection).await?;
+    let begun = guard
+        .as_ref()
+        .unwrap()
+        .client
+        .batch_execute("BEGIN")
+        .await
+        .map_err(|e| format_pg_error(&e));
+    let transaction = settle(&mut guard).await?;
+    begun.map(|()| transaction).map_err(|error| SessionError::new(error, transaction))
+}
+
+#[tauri::command]
+pub(crate) async fn end_transaction(
+    sessions: State<'_, Sessions>,
+    session_id: String,
+    commit: bool,
+) -> Result<TxStatus, SessionError> {
+    match sessions.existing(&session_id) {
+        Some(slot) => end(&slot, commit).await,
+        None => Ok(TxStatus::Idle),
+    }
+}
+
+async fn end(slot: &Slot, commit: bool) -> Result<TxStatus, SessionError> {
+    let mut guard = slot.session.lock().await;
+    let Some(session) = guard.as_ref() else {
+        return Ok(TxStatus::Idle);
+    };
+    // PostgreSQL turns COMMIT of a failed block into a silent ROLLBACK
+    if commit && session.status == TxStatus::Failed {
+        return Err(SessionError::new(
+            PgError::new("The transaction has failed and can only be rolled back"),
+            TxStatus::Failed,
+        ));
+    }
+    let ended = session
+        .client
+        .batch_execute(if commit { "COMMIT" } else { "ROLLBACK" })
+        .await
+        .map_err(|e| format_pg_error(&e));
+    let transaction = settle(&mut guard).await?;
+    ended.map(|()| transaction).map_err(|error| SessionError::new(error, transaction))
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_query(sessions: State<'_, Sessions>, session_id: String) -> Result<(), PgError> {
+    match sessions.existing(&session_id) {
+        Some(slot) => cancel(&slot).await,
+        None => Ok(()),
+    }
+}
+
+async fn cancel(slot: &Slot) -> Result<(), PgError> {
+    // Only reaches a connection attempt in progress; it stores no permit for later ones
+    slot.abort_connect.notify_waiters();
+    let token = slot.cancel.lock().unwrap().clone();
+    let Some((token, ssl)) = token else {
+        return Ok(());
+    };
+    let cancelled = if ssl {
+        token.cancel_query(tls_connector()?).await
+    } else {
+        token.cancel_query(NoTls).await
+    };
+    cancelled.map_err(|e| format_pg_error(&e))
+}
+
+// Dropping the connection makes the server roll back whatever transaction it had open
+#[tauri::command]
+pub(crate) async fn close_session(sessions: State<'_, Sessions>, session_id: String) -> Result<(), ()> {
+    let slot = sessions.0.lock().unwrap().remove(&session_id);
+    if let Some(slot) = slot {
+        slot.session.lock().await.take();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ColumnValue;
+    use serde_json::{json, Value};
+
+    // Opt-in, against a disposable server: PUFFIN_TEST_PG_PORT=5432 cargo test sessions
+    fn params() -> Option<ConnectionParams> {
+        let port = std::env::var("PUFFIN_TEST_PG_PORT").ok()?.parse().ok()?;
+        Some(ConnectionParams {
+            host: "localhost".into(),
+            port,
+            database: "postgres".into(),
+            username: "postgres".into(),
+            password: None,
+            ssl: false,
+        })
+    }
+
+    async fn status(slot: &Slot, params: &ConnectionParams, sql: &str) -> TxStatus {
+        match execute(slot, params, sql).await {
+            Ok(result) => result.transaction,
+            Err(error) => error.transaction,
+        }
+    }
+
+    async fn value(slot: &Slot, params: &ConnectionParams) -> Value {
+        let result = execute(slot, params, "SELECT v FROM puffin_tx WHERE id = 1").await;
+        result.ok().unwrap().result.rows[0][0].clone()
+    }
+
+    fn edit(value: &str) -> RowUpdate {
+        RowUpdate {
+            schema: "public".into(),
+            table: "puffin_tx".into(),
+            key: vec![ColumnValue { column: "id".into(), data_type: "integer".into(), value: Some("1".into()) }],
+            set: vec![ColumnValue { column: "v".into(), data_type: "text".into(), value: Some(value.into()) }],
+        }
+    }
+
+    // Needs no server: the listener completes the TCP handshake but never answers the startup message
+    #[tokio::test]
+    async fn cancelling_drops_a_pending_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = ConnectionParams {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            database: "postgres".into(),
+            username: "postgres".into(),
+            password: None,
+            ssl: false,
+        };
+        let tab = Slot::default();
+        let (connected, cancelled) = tokio::join!(execute(&tab, &p, "SELECT 1"), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel(&tab).await
+        });
+        assert!(cancelled.is_ok());
+        let error = connected.err().unwrap();
+        assert_eq!(error.error.detail, "Connecting was cancelled");
+        assert_eq!(error.transaction, TxStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn transactions_span_executions() {
+        let Some(p) = params() else { return };
+        let (tab, other) = (Slot::default(), Slot::default());
+
+        assert_eq!(status(&tab, &p, "DROP TABLE IF EXISTS puffin_tx").await, TxStatus::Idle);
+        assert_eq!(status(&tab, &p, "CREATE TABLE puffin_tx (id int PRIMARY KEY, v text)").await, TxStatus::Idle);
+        assert_eq!(status(&tab, &p, "INSERT INTO puffin_tx VALUES (1, 'a')").await, TxStatus::Idle);
+
+        assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
+        let updated = execute(&tab, &p, "UPDATE puffin_tx SET v = 'b'").await.ok().unwrap();
+        assert_eq!((updated.result.row_count, updated.transaction), (1, TxStatus::Active));
+        assert_eq!(value(&tab, &p).await, json!("b"));
+        assert_eq!(value(&other, &p).await, json!("a"));
+
+        // Cell edits join the open transaction through a savepoint instead of committing it
+        let applied = apply(&tab, &p, &[edit("c")]).await.ok().unwrap();
+        assert_eq!(applied.transaction, TxStatus::Active);
+        assert_eq!(applied.rows, vec![vec![json!("c")]]);
+        assert_eq!(value(&other, &p).await, json!("a"));
+
+        assert_eq!(status(&tab, &p, "SELECT 1/0").await, TxStatus::Failed);
+        assert_eq!(apply(&tab, &p, &[edit("x")]).await.err().unwrap().transaction, TxStatus::Failed);
+        assert_eq!(end(&tab, true).await.err().unwrap().transaction, TxStatus::Failed);
+        assert_eq!(end(&tab, false).await.ok(), Some(TxStatus::Idle));
+        assert_eq!(value(&other, &p).await, json!("a"));
+
+        assert_eq!(begin(&tab, &p).await.ok(), Some(TxStatus::Active));
+        assert_eq!(status(&tab, &p, "UPDATE puffin_tx SET v = 'd'").await, TxStatus::Active);
+        assert_eq!(end(&tab, true).await.ok(), Some(TxStatus::Idle));
+        assert_eq!(value(&other, &p).await, json!("d"));
+
+        // Outside a transaction an edit commits on its own
+        assert_eq!(apply(&tab, &p, &[edit("e")]).await.ok().unwrap().transaction, TxStatus::Idle);
+        assert_eq!(value(&other, &p).await, json!("e"));
+
+        // A dropped connection reports the lost transaction once, then reconnects
+        assert_eq!(status(&tab, &p, "BEGIN").await, TxStatus::Active);
+        let pid = execute(&tab, &p, "SELECT pg_backend_pid()").await.ok().unwrap().result.rows[0][0].clone();
+        assert_eq!(status(&other, &p, &format!("SELECT pg_terminate_backend({pid})")).await, TxStatus::Idle);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let lost = execute(&tab, &p, "SELECT 1").await.err().unwrap();
+        assert!(lost.error.detail.contains("connection was lost"), "{}", lost.error.detail);
+        assert_eq!(status(&tab, &p, "SELECT 1").await, TxStatus::Idle);
+
+        // Cancelling interrupts the running statement without holding the session lock
+        let (slept, cancelled) = tokio::join!(execute(&tab, &p, "SELECT pg_sleep(10)"), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel(&tab).await
+        });
+        assert!(cancelled.is_ok());
+        assert!(slept.err().unwrap().error.detail.contains("canceling statement"));
+
+        assert_eq!(status(&tab, &p, "DROP TABLE puffin_tx").await, TxStatus::Idle);
+    }
+}
