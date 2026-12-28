@@ -5,49 +5,32 @@ import type { SavedQuery } from "../../types"
 defineProps<{
   queries: SavedQuery[]
   activeQueryId: number | null
+  filtered: boolean
+  colorOf: (query: SavedQuery) => string
 }>()
 
 defineEmits<{
-  hover: [id: number]
-  delete: [query: SavedQuery]
-  copy: [query: SavedQuery]
+  select: [id: number]
+  open: [query: SavedQuery]
 }>()
 </script>
 
 <template>
-  <div w-80 border-r border-gray-800 flex flex-col shrink-0>
-    <!-- Header -->
-    <div p-4 py-5 border-b border-gray-800>
-      <h2 text-sm font-semibold text-gray-200>Collection</h2>
-      <p text-xs text-gray-500 mt-1.5>{{ queries.length }} queries</p>
+  <div flex-1 min-h-0 overflow-y-auto px="[12px]" pb="[16px]">
+    <div v-if="queries.length === 0" flex flex-col items-center gap="[6px]" mt="[48px]" text-center>
+      <span :class="filtered ? 'i-lucide-search-x' : 'i-lucide-bookmark'" w="[22px]" h="[22px]" text-pf-dim mb="[6px]"></span>
+      <span text-pf-soft>{{ filtered ? "No saved query matches" : "No saved queries yet" }}</span>
+      <span text-pf-faint text="[11.5px]">{{ filtered ? "Try another name, SQL fragment or connection." : "Save queries from a console tab." }}</span>
     </div>
 
-    <!-- List Items -->
-    <div flex-1 overflow-y-auto bg-gray="900/20">
-      <div
-        v-if="queries.length === 0"
-        flex
-        flex-col
-        items-center
-        justify-center
-        gap-3
-        mt-16
-        text-gray-600
-      >
-        <div i-lucide-bookmark text-4xl></div>
-        <p text-sm>No saved queries yet</p>
-        <p text-xs text-gray-700>Save queries from the console</p>
-      </div>
-
-      <QueryListItem
-        v-for="query in queries"
-        :key="query.id"
-        :query="query"
-        :is-active="activeQueryId === query.id"
-        @hover="$emit('hover', query.id)"
-        @delete="$emit('delete', query)"
-        @copy="$emit('copy', query)"
-      />
-    </div>
+    <QueryListItem
+      v-for="query in queries"
+      :key="query.id"
+      :query="query"
+      :is-active="activeQueryId === query.id"
+      :color="colorOf(query)"
+      @select="$emit('select', query.id)"
+      @open="$emit('open', query)"
+    />
   </div>
 </template>

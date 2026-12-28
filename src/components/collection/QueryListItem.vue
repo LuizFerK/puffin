@@ -1,70 +1,57 @@
 <script setup lang="ts">
-import Button from "../Button.vue"
+import { computed } from "vue"
+import TargetChip from "../TargetChip.vue"
+import { oneLine, savedDate } from "../../helpers/historyHelpers"
 import type { SavedQuery } from "../../types"
 
-defineProps<{
+const props = defineProps<{
   query: SavedQuery
   isActive: boolean
+  color: string
 }>()
 
 defineEmits<{
-  hover: []
-  delete: []
-  copy: []
+  select: []
+  open: []
 }>()
+
+const sql = computed(() => oneLine(props.query.code))
 </script>
 
 <template>
-  <div
-    class="group"
-    @mouseenter="$emit('hover')"
-    p-4
-    py-3
-    flex
-    gap-3
-    cursor-default
+  <button
+    type="button"
+    block
+    w-full
+    text-left
+    p="[12px]"
+    mb="[4px]"
+    rounded="[8px]"
+    border
+    border-solid
+    cursor-pointer
+    outline-none
     transition-colors
-    border-l-2
-    items-center
-    :class="
-      isActive
-        ? 'bg-white/5 border-emerald-500/50'
-        : 'hover:bg-white/5 border-transparent'
-    "
+    focus-visible:border-emerald-500
+    :class="isActive ? 'border-pf-accent-bright/35 bg-pf-accent-bright/5' : 'border-transparent bg-transparent hover:bg-pf-surface'"
+    title="Double-click to open in the console"
+    @click="$emit('select')"
+    @dblclick="$emit('open')"
   >
-    <div i-lucide-bookmark text-yellow="600/80" mt-0.5></div>
-    <div flex-1 flex flex-col gap-1 min-w-0>
-      <span text-sm font-medium text-gray-200 truncate>{{ query.name }}</span>
-      <div text-xs flex items-center gap-1 min-w-0 whitespace-nowrap>
-        <span
-          truncate
-          px-1
-          pt-0.5
-          rounded
-          bg-gray-800
-          text="[10px]"
-          text-gray-400
-          border
-          border-gray-700
-          >{{ query.connectionName }}<template v-if="query.database"> / {{ query.database }}</template></span
-        >
-        <span shrink-0 text-gray-600 font-mono text-xs mt-0.5>{{ query.date }}</span>
-      </div>
-    </div>
-
-    <div class="hidden! group-hover:flex!" transition-all flex gap-1>
-      <Button
-        icon="i-lucide-terminal"
-        variant="secondary"
-        class="hover:!text-green-400 hover:!bg-green-500/10 px-2!"
-        @click.stop="$emit('copy')"
-      />
-      <Button
-        icon="i-lucide-trash"
-        variant="ghost-danger"
-        class="px-2!"
-        @click.stop="$emit('delete')"
-      />
-    </div>
-  </div>
+    <span flex items-center gap="[8px]" min-w-0>
+      <span w="[7px]" h="[7px]" rounded-full shrink-0 :style="{ background: color }"></span>
+      <span flex-1 min-w-0 text-pf-title font-medium truncate>{{ query.name }}</span>
+      <span shrink-0 text-pf-faint text="[11px]">{{ savedDate(query.date) }}</span>
+    </span>
+    <span block mt="[5px]" pl="[15px]" text-pf-muted text="[11.5px]" truncate>{{ sql }}</span>
+    <TargetChip
+      mt="[6px]"
+      pl="[15px]"
+      text-pf-faint
+      text="[11px]"
+      :dot="false"
+      :connection-name="query.connectionName"
+      :database="query.database"
+    />
+  </button>
 </template>
