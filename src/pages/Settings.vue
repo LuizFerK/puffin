@@ -4,9 +4,10 @@ import Button from "../components/Button.vue"
 import SyntaxHighlighting from "../components/settings/SyntaxHighlighting.vue"
 import HistorySettings from "../components/settings/HistorySettings.vue"
 import EditorSettings from "../components/settings/EditorSettings.vue"
+import ExplainSettings from "../components/settings/ExplainSettings.vue"
 import { useSettingsStore } from "../stores/settingsStore"
 
-const { loadSettings, isHistoryDefault, isEditorDefault, resetAllSettings } = useSettingsStore()
+const { loadSettings, isHistoryDefault, isEditorDefault, isExplainDefault, resetAllSettings } = useSettingsStore()
 const { syntaxColors, defaultSyntaxColors } = useSettingsStore()
 
 onMounted(() => loadSettings())
@@ -17,7 +18,7 @@ const isAllDefault = computed(() => {
       defaultSyntaxColors.value,
     ) as (keyof typeof defaultSyntaxColors.value)[]
   ).every((k) => syntaxColors.value[k] === defaultSyntaxColors.value[k])
-  return colorsDefault && isHistoryDefault.value && isEditorDefault.value
+  return colorsDefault && isHistoryDefault.value && isEditorDefault.value && isExplainDefault.value
 })
 </script>
 
@@ -48,6 +49,7 @@ const isAllDefault = computed(() => {
       <HistorySettings />
       <SyntaxHighlighting />
       <EditorSettings />
+      <ExplainSettings />
 
       <!-- Reset All -->
       <div v-if="!isAllDefault" border-t border-gray-800 pt-6 flex justify-end>

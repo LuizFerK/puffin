@@ -6,6 +6,8 @@ import { connectionLabel, toConnectionParams, type ConnectionParams } from "../h
 import { useResultEdits } from "../composables/useResultEdits"
 import { isCancelled, useConsoleOutput, type NewOutputEntry } from "../composables/useConsoleOutput"
 import { changesSchema, statementCommand } from "../sql/completion"
+import { analyzedStatement, explainStatement, rewriteExplain } from "../sql/explain/rewrite"
+import { useSettingsStore } from "./settingsStore"
 import type { Connection, DatabaseSchema, PgError, QueryResult, QueryRun, Settled, TxStatus } from "../types"
 
 interface Draft {
@@ -493,12 +495,33 @@ function loadCatalog(tab: Tab) {
   void databaseLists.fetch(conn.id, conn.id, toConnectionParams(conn))
 }
 
+const { explain: explainSettings } = useSettingsStore()
+
+// plan: EXPLAIN without running the statement; analyze: EXPLAIN ANALYZE, rolled back afterwards
+export type ExplainMode = "plan" | "analyze"
+
+const NOT_EXPLAINABLE: PgError = {
+  detail: "EXPLAIN only takes SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE, DECLARE and CREATE TABLE AS.",
+  hint: null,
+}
+
+// What to send for a statement. The Explain and Analyze actions wrap it in an EXPLAIN, rolled back when
+// it analyzes; a typed EXPLAIN gets FORMAT JSON and the default options, so it shows as a plan.
+function prepareStatement(sql: string, explain?: ExplainMode): { sql: string; rollBack: boolean } | null {
+  const { asPlan, ...defaults } = explainSettings.value
+  if (explain) {
+    const built = explainStatement(sql, defaults, explain === "analyze")
+    return built && { sql: built.sql, rollBack: built.analyze }
+  }
+  return { sql: (asPlan && rewriteExplain(sql, defaults)) || sql, rollBack: false }
+}
+
 // Tabs whose running statements were cancelled, so their remaining statements don't start
 const stopping = new WeakSet<Tab>()
 
 // Runs the statements one after another in the tab's session, stopping at the first that fails or is cancelled.
-// Without `sql` it runs the whole editor text.
-async function executeQuery(tab: Tab, sql?: string | string[], discardPending = false) {
+// Without `sql` it runs the whole editor text. With `explain`, it shows each statement's plan instead.
+async function executeQuery(tab: Tab, sql?: string | string[], discardPending = false, explain?: ExplainMode) {
   const queries = Array.isArray(sql) ? sql.filter((query) => query.trim()) : [sql || tab.queryText.value.trim()]
   if (!tabs.value.includes(tab) || !queries[0] || tab.isBusy.value ||
       (hasCellEdits(tab) && !discardPending)) return
@@ -514,7 +537,7 @@ async function executeQuery(tab: Tab, sql?: string | string[], discardPending = 
   tab.lastRuns.value = runs
   try {
     for (const run of runs) {
-      const succeeded = await runStatement(tab, run, connection, params)
+      const succeeded = await runStatement(tab, run, connection, params, explain)
       // A cancel that arrives after its statement finished still stops the next one
       if (!succeeded || stopping.has(tab) || tab.params.value !== params || !tabs.value.includes(tab)) break
     }
@@ -534,19 +557,33 @@ function setRunStatus(tab: Tab, { id, sql }: QueryRun, status: QueryRun["status"
 }
 
 // Runs one statement and shows its outcome; true when it succeeded
-async function runStatement(tab: Tab, run: QueryRun, connection: Connection, params: ConnectionParams) {
+async function runStatement(
+  tab: Tab, run: QueryRun, connection: Connection, params: ConnectionParams, explain?: ExplainMode,
+) {
   tab.clearResult()
-  const query = run.sql
-  const command = statementCommand(query)
+  const prepared = prepareStatement(run.sql, explain)
+  if (!prepared) {
+    setRunStatus(tab, run, "failed", NOT_EXPLAINABLE.detail)
+    tab.queryError.value = NOT_EXPLAINABLE
+    return false
+  }
+  // The output and results show what was sent, so a rewritten EXPLAIN can be told apart and copied
+  const query = prepared.sql
+  // A typed EXPLAIN ANALYZE runs its statement for real, so it counts as that statement: a DELETE it
+  // runs inside a transaction is an uncommitted change, and a CREATE TABLE AS changes the schema
+  const ran = prepared.rollBack ? query : analyzedStatement(query) ?? query
+  const command = statementCommand(ran)
   setRunStatus(tab, run, "running")
   try {
-    // Capture the originating connection before any asynchronous work.
+    // Capture the originating connection before any asynchronous work. History keeps a typed statement as
+    // written, as running it again rewrites it again, and an action's EXPLAIN as built.
     const entry = {
-      connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(), code: query,
+      connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(),
+      code: explain ? query : run.sql,
     }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
     const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
-      "execute_query", { sessionId: tab.id, connection: params, sql: query },
+      prepared.rollBack ? "explain_analyze" : "execute_query", { sessionId: tab.id, connection: params, sql: query },
     )
     setRunStatus(tab, run, "succeeded")
     if (tab.params.value === params) {
@@ -558,7 +595,7 @@ async function runStatement(tab: Tab, run: QueryRun, connection: Connection, par
         shownRows: result.columns?.length && result.rows.length < result.row_count ? result.rows.length : undefined,
       }, transaction, COMMITS.has(command))
       // The schema is read over another connection, which only sees DDL once it commits
-      if (changesSchema(query) && transaction === "idle") refreshSchema(connection, params)
+      if (changesSchema(ran) && transaction === "idle") refreshSchema(connection, params)
     }
     return true
   } catch (e) {

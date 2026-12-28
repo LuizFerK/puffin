@@ -42,6 +42,8 @@ const emit = defineEmits<{
   formatQuery: [tabId: string]
   // The statements to run, top to bottom
   execute: [tabId: string, queries: string[]]
+  // The statements to show the plan of, the way the last Explain or Analyze did
+  explain: [tabId: string, queries: string[]]
 }>()
 
 const editorContainer = ref<HTMLElement | null>(null)
@@ -276,6 +278,12 @@ onMounted(() => {
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
     const queries = getQueriesToRun()
     if (queries.length && currentId) emit("execute", currentId, queries)
+  })
+
+  // Ctrl+Shift+Enter repeats the last Explain or Analyze; Monaco's own binding inserts a line above
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => {
+    const queries = getQueriesToRun()
+    if (queries.length && currentId) emit("explain", currentId, queries)
   })
 
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {

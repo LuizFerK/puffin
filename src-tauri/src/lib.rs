@@ -1085,6 +1085,7 @@ pub fn run() {
             decrypt_password,
             sessions::execute_query,
             sessions::apply_cell_edits,
+            sessions::explain_analyze,
             sessions::begin_transaction,
             sessions::end_transaction,
             sessions::cancel_query,

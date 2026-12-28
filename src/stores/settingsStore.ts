@@ -1,5 +1,6 @@
 import { ref, readonly, computed } from "vue"
 import { lazyStore } from "../helpers/storeHelpers"
+import type { ExplainDefaults } from "../sql/explain/rewrite"
 
 export type HistoryRetention = "1d" | "1w" | "2w" | "1m" | "1y" | "forever"
 
@@ -46,6 +47,13 @@ const DEFAULT_SYNTAX_COLORS: SyntaxColors = {
   ident: "#d1d5db",
 }
 
+export interface ExplainSettings extends ExplainDefaults {
+  // Adds FORMAT JSON to a typed EXPLAIN that doesn't pick a format, so it shows as a plan
+  asPlan: boolean
+}
+
+const DEFAULT_EXPLAIN: ExplainSettings = { asPlan: true, buffers: true, verbose: false, settings: false }
+
 const DEFAULT_HISTORY_MAX_COUNT = 50
 const DEFAULT_HISTORY_RETENTION: HistoryRetention = "forever"
 const DEFAULT_VIM_MODE = false
@@ -58,6 +66,7 @@ const historyMaxCount = ref(DEFAULT_HISTORY_MAX_COUNT)
 const historyRetention = ref<HistoryRetention>(DEFAULT_HISTORY_RETENTION)
 const vimMode = ref(DEFAULT_VIM_MODE)
 const confirmDestructive = ref(DEFAULT_CONFIRM_DESTRUCTIVE)
+const explain = ref<ExplainSettings>({ ...DEFAULT_EXPLAIN })
 const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
@@ -69,6 +78,7 @@ async function persist() {
   await s.set("historyRetention", historyRetention.value)
   await s.set("vimMode", vimMode.value)
   await s.set("confirmDestructive", confirmDestructive.value)
+  await s.set("explain", explain.value)
 }
 
 async function loadSettings() {
@@ -98,6 +108,11 @@ async function loadSettings() {
   const rawConfirmDestructive = await s.get<boolean>("confirmDestructive")
   if (rawConfirmDestructive != null) {
     confirmDestructive.value = rawConfirmDestructive
+  }
+
+  const rawExplain = await s.get<Partial<ExplainSettings>>("explain")
+  if (rawExplain) {
+    explain.value = { ...DEFAULT_EXPLAIN, ...rawExplain }
   }
 
   loaded.value = true
@@ -145,6 +160,15 @@ async function updateConfirmDestructive(enabled: boolean) {
   await persist()
 }
 
+async function updateExplain(changes: Partial<ExplainSettings>) {
+  explain.value = { ...explain.value, ...changes }
+  await persist()
+}
+
+const isExplainDefault = computed(() =>
+  (Object.keys(DEFAULT_EXPLAIN) as (keyof ExplainSettings)[]).every((key) => explain.value[key] === DEFAULT_EXPLAIN[key]),
+)
+
 const isEditorDefault = computed(
   () =>
     vimMode.value === DEFAULT_VIM_MODE &&
@@ -157,6 +181,7 @@ async function resetAllSettings() {
   historyRetention.value = DEFAULT_HISTORY_RETENTION
   vimMode.value = DEFAULT_VIM_MODE
   confirmDestructive.value = DEFAULT_CONFIRM_DESTRUCTIVE
+  explain.value = { ...DEFAULT_EXPLAIN }
   await persist()
 }
 
@@ -170,6 +195,8 @@ export function useSettingsStore() {
     vimMode,
     confirmDestructive,
     isEditorDefault,
+    explain,
+    isExplainDefault,
     loaded,
     loadSettings,
     updateSyntaxColor,
@@ -179,6 +206,7 @@ export function useSettingsStore() {
     resetHistorySettings,
     updateVimMode,
     updateConfirmDestructive,
+    updateExplain,
     resetAllSettings,
   }
 }
