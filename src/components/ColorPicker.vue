@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, watch } from "vue"
 
 const props = defineProps<{
   modelValue: string
+  ariaLabel?: string
 }>()
 
 const emit = defineEmits<{
@@ -86,8 +87,11 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   <div ref="pickerRef" class="picker-root" relative>
     <!-- Swatch trigger -->
     <button
+      type="button"
       class="picker-swatch"
       :style="{ backgroundColor: modelValue }"
+      :aria-label="ariaLabel"
+      :aria-expanded="isOpen"
       @click="togglePicker"
     >
       <div
@@ -102,6 +106,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
         <!-- Preset grid -->
         <div class="picker-presets">
           <button
+            type="button"
             v-for="color in presets"
             :key="color"
             class="picker-preset"
@@ -120,7 +125,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
         </div>
 
         <!-- Divider -->
-        <div h-px bg-gray-800 my-2></div>
+        <div h-px bg-pf-line my-2></div>
 
         <!-- Custom color row -->
         <div flex items-center gap-2>
@@ -156,10 +161,11 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 }
 
 .picker-swatch {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: 2px solid rgba(255, 255, 255, 0.08);
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgb(var(--pf-edge));
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -172,22 +178,26 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 }
 
 .picker-swatch:hover {
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: scale(1.08);
+  border-color: rgb(var(--pf-dim));
+}
+
+.picker-swatch:focus-visible {
+  outline: 2px solid rgb(var(--pf-accent-bright) / 0.6);
+  outline-offset: 2px;
 }
 
 .picker-popup {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
-  background: #1a1f2e;
-  border: 1px solid #2d3548;
-  border-radius: 12px;
+  left: 0;
+  background: rgb(var(--pf-raised));
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 10px;
   padding: 12px;
   z-index: 50;
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
+    0 0 0 1px rgb(var(--pf-overlay) / 0.03);
 }
 
 .picker-presets {
@@ -214,18 +224,18 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 
 .picker-preset:hover {
   transform: scale(1.15);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgb(var(--pf-overlay) / 0.2);
 }
 
 .picker-preset--active {
-  border-color: rgba(255, 255, 255, 0.5);
+  border-color: rgb(var(--pf-overlay) / 0.5);
 }
 
 .picker-custom-swatch {
   width: 32px;
   height: 32px;
   border-radius: 6px;
-  border: 1px solid #374151;
+  border: 1px solid rgb(var(--pf-edge));
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -245,11 +255,11 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 
 .picker-hex-input {
   flex: 1;
-  background: rgba(31, 41, 55, 0.5);
-  border: 1px solid #374151;
+  background: rgb(var(--pf-bg));
+  border: 1px solid rgb(var(--pf-edge));
   border-radius: 6px;
-  color: #d1d5db;
-  font-family: monospace;
+  color: rgb(var(--pf-strong));
+  font-family: inherit;
   font-size: 12px;
   padding: 6px 10px;
   outline: none;
@@ -258,7 +268,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 }
 
 .picker-hex-input:focus {
-  border-color: rgba(16, 185, 129, 0.5);
+  border-color: rgb(var(--pf-accent-bright) / 0.5);
 }
 
 /* Transition */

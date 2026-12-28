@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import type { UnlistenFn } from "@tauri-apps/api/event"
 import Navbar from "./components/Navbar.vue"
 import { NAV_ITEMS, SETTINGS_ITEM } from "./navigation"
+import { useThemeVariables } from "./theme/useThemeVariables"
 import { useSettingsStore } from "./stores/settingsStore"
 import { useConsoleStore } from "./stores/consoleStore"
 import Button from "./components/Button.vue"
@@ -14,6 +15,7 @@ import { zoomIn, zoomOut, resetZoom, toggleFullscreen } from "./helpers/windowHe
 const router = useRouter()
 const navbarVisible = ref(true)
 const { loadSettings } = useSettingsStore()
+useThemeVariables()
 const { flushWorkspace, saveError, hasUnsavedDrafts, hasOpenTransactions } = useConsoleStore()
 const closeError = ref(false)
 const confirmRollback = ref(false)
@@ -153,5 +155,29 @@ body {
 button {
   border: none;
   background: none;
+}
+
+/* Scrollbars match the editor's: a thin thumb on no track and no arrows */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgb(var(--pf-edge)) padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--pf-edge-strong)) padding-box;
+}
+::-webkit-scrollbar-thumb:active {
+  background: rgb(var(--pf-dim)) padding-box;
 }
 </style>

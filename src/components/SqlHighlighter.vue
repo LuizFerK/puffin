@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue"
 import { useSettingsStore } from "../stores/settingsStore"
+import type { SyntaxColors } from "../theme/syntaxThemes"
 
 const props = defineProps<{
   sql: string
   class?: string
+  // Overrides the active syntax theme, for previews of other themes
+  colors?: SyntaxColors
 }>()
 
 const { syntaxColors } = useSettingsStore()
@@ -207,7 +210,7 @@ function tokenize(sql: string) {
 }
 
 const colorMap = computed<Record<string, string>>(() => ({
-  ...syntaxColors.value,
+  ...(props.colors ?? syntaxColors.value),
   ws: "transparent",
 }))
 

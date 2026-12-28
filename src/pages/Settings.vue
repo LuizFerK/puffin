@@ -1,66 +1,100 @@
 <script setup lang="ts">
-import { onMounted, computed } from "vue"
-import Button from "../components/Button.vue"
+import { onMounted, computed, ref } from "vue"
+import ResetButton from "../components/settings/ResetButton.vue"
+import AppearanceSettings from "../components/settings/AppearanceSettings.vue"
 import SyntaxHighlighting from "../components/settings/SyntaxHighlighting.vue"
 import HistorySettings from "../components/settings/HistorySettings.vue"
 import EditorSettings from "../components/settings/EditorSettings.vue"
 import ExplainSettings from "../components/settings/ExplainSettings.vue"
 import { useSettingsStore } from "../stores/settingsStore"
 
-const { loadSettings, isHistoryDefault, isEditorDefault, isExplainDefault, resetAllSettings } = useSettingsStore()
-const { syntaxColors, defaultSyntaxColors } = useSettingsStore()
+const {
+  loadSettings,
+  isAppearanceDefault,
+  isSyntaxDefault,
+  isHistoryDefault,
+  isEditorDefault,
+  isExplainDefault,
+  resetAllSettings,
+} = useSettingsStore()
 
 onMounted(() => loadSettings())
 
-const isAllDefault = computed(() => {
-  const colorsDefault = (
-    Object.keys(
-      defaultSyntaxColors.value,
-    ) as (keyof typeof defaultSyntaxColors.value)[]
-  ).every((k) => syntaxColors.value[k] === defaultSyntaxColors.value[k])
-  return colorsDefault && isHistoryDefault.value && isEditorDefault.value && isExplainDefault.value
-})
+const SECTIONS = [
+  { id: "appearance", label: "Theme" },
+  { id: "syntax", label: "Syntax highlighting" },
+  { id: "editor", label: "Editor" },
+  { id: "explain", label: "Explain" },
+  { id: "history", label: "Query history" },
+]
+
+const content = ref<HTMLElement | null>(null)
+const current = ref(SECTIONS[0].id)
+
+function jumpTo(id: string) {
+  current.value = id
+  content.value?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
+}
+
+// The last section whose top has scrolled past the top of the page is the one being read
+function onScroll() {
+  const root = content.value
+  if (!root) return
+  const top = root.getBoundingClientRect().top + 48
+  const passed = SECTIONS.filter(({ id }) => (root.querySelector(`#${id}`)?.getBoundingClientRect().top ?? Infinity) <= top)
+  current.value = passed[passed.length - 1]?.id ?? SECTIONS[0].id
+}
+
+const isAllDefault = computed(
+  () =>
+    isAppearanceDefault.value &&
+    isSyntaxDefault.value &&
+    isHistoryDefault.value &&
+    isEditorDefault.value &&
+    isExplainDefault.value,
+)
 </script>
 
 <template>
-  <div h-full overflow-y-auto>
-    <div w="50%" m-auto mt-8 flex flex-col gap-8 pb-12>
-      <!-- Header -->
-      <header flex justify-between items-center gap-4>
-        <div>
-          <h1
-            text-xl
-            font-semibold
-            bg-gradient-to-r
-            from-gray-100
-            to-gray-400
-            bg-clip-text
-            text-transparent
-          >
-            Settings
-          </h1>
-          <p text-sm text-gray-500>Customize your editor experience</p>
-        </div>
-      </header>
-
-      <!-- TODO: Shortcuts config -->
-      <!-- TODO: Format query config (on save, on favorite) -->
-      <!-- TODO: Formatter config (indentation, upper or lower cases) -->
-      <HistorySettings />
-      <SyntaxHighlighting />
-      <EditorSettings />
-      <ExplainSettings />
-
-      <!-- Reset All -->
-      <div v-if="!isAllDefault" border-t border-gray-800 pt-6 flex justify-end>
-        <Button
-          icon="i-lucide-rotate-ccw"
-          variant="secondary"
-          class="!text-red-400 hover:!bg-red-500/10"
-          @click="resetAllSettings"
+  <div ref="content" h-full overflow-y-auto bg-pf-bg text-pf-text class="text-[12.5px]" @scroll.passive="onScroll">
+    <div flex gap-8 px-8 pt-7 pb-10>
+      <nav aria-label="Settings sections" w-45 shrink-0 sticky top-7 self-start flex flex-col gap-0.5>
+        <h1 m-0 mb-4.5 text-pf-title font-semibold class="text-[22px] tracking-[-0.01em]">Settings</h1>
+        <a
+          v-for="section in SECTIONS"
+          :key="section.id"
+          :href="`#${section.id}`"
+          h-8.5
+          px-2.5
+          rounded-7px
+          flex
+          items-center
+          whitespace-nowrap
+          no-underline
+          transition-colors
+          :class="current === section.id ? 'bg-pf-hover text-pf-title' : 'text-pf-soft hover:text-pf-title hover:bg-pf-hover/60'"
+          :aria-current="current === section.id ? 'true' : undefined"
+          @click.prevent="jumpTo(section.id)"
         >
-          Reset All Defaults
-        </Button>
+          {{ section.label }}
+        </a>
+      </nav>
+
+      <div flex-1 min-w-0 max-w-190 flex flex-col gap-7>
+        <p m-0 mt-1.5 text-pf-muted>Customize how Puffin looks and behaves. Changes apply right away.</p>
+
+        <!-- TODO: Shortcuts config -->
+        <!-- TODO: Format query config (on save, on favorite) -->
+        <!-- TODO: Formatter config (indentation, upper or lower cases) -->
+        <AppearanceSettings />
+        <SyntaxHighlighting />
+        <EditorSettings />
+        <ExplainSettings />
+        <HistorySettings />
+
+        <div v-if="!isAllDefault" flex justify-end>
+          <ResetButton @click="resetAllSettings">Reset all to defaults</ResetButton>
+        </div>
       </div>
     </div>
   </div>

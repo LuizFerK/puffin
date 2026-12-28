@@ -1,150 +1,117 @@
 <script setup lang="ts">
 import { computed } from "vue"
-import Button from "../Button.vue"
+import SettingsSection from "./SettingsSection.vue"
+import ResetButton from "./ResetButton.vue"
+import ThemeCard from "./ThemeCard.vue"
+import ColorField from "./ColorField.vue"
 import SqlHighlighter from "../SqlHighlighter.vue"
-import ColorPicker from "../ColorPicker.vue"
 import { useSettingsStore } from "../../stores/settingsStore"
-import type { SyntaxColors } from "../../stores/settingsStore"
+import {
+  CUSTOM_SYNTAX_ID,
+  PUFFIN_SYNTAX_ID,
+  SYNTAX_THEMES,
+  type SyntaxColors,
+} from "../../theme/syntaxThemes"
 
 const {
+  syntaxTheme,
+  customSyntaxColors,
   syntaxColors,
-  defaultSyntaxColors,
+  isSyntaxDefault,
+  selectSyntaxTheme,
   updateSyntaxColor,
-  resetSyntaxColors,
 } = useSettingsStore()
 
-const SAMPLE_SQL = `SELECT u.id, u.name, COUNT(o.id) AS order_count
-FROM users u
-LEFT JOIN orders o ON o.user_id = u.id
-WHERE u.active = true
-  AND u.created_at > '2024-01-01'
-GROUP BY u.id, u.name
-HAVING COUNT(o.id) > 5
-ORDER BY order_count DESC
-LIMIT 10;`
+const SAMPLE_SQL = `-- Top customers this year
+SELECT c.name, sum(o.total_cents) AS spent
+FROM customers c
+JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'paid'
+GROUP BY c.name
+ORDER BY spent DESC LIMIT 10;`
 
-interface TokenColorEntry {
-  key: keyof SyntaxColors
-  label: string
-  example: string
-}
+const CARD_SQL = `SELECT name, count(*)
+FROM users
+WHERE plan = 'pro' -- 42`
 
-const tokenEntries: TokenColorEntry[] = [
-  { key: "keyword", label: "Keywords", example: "SELECT, FROM, WHERE" },
-  { key: "function", label: "Functions", example: "COUNT, AVG, SUM" },
-  { key: "string", label: "Strings", example: "'hello world'" },
-  { key: "number", label: "Numbers", example: "42, 3.14" },
-  { key: "comment", label: "Comments", example: "-- note" },
-  { key: "type", label: "Types", example: "INTEGER, TEXT" },
-  { key: "punct", label: "Punctuation", example: "( ) , ; ." },
-  { key: "ident", label: "Identifiers", example: "table_name, col" },
+const TOKENS: { key: keyof SyntaxColors; label: string }[] = [
+  { key: "keyword", label: "Keywords" },
+  { key: "function", label: "Functions" },
+  { key: "string", label: "Strings" },
+  { key: "number", label: "Numbers" },
+  { key: "comment", label: "Comments" },
+  { key: "type", label: "Types" },
+  { key: "punct", label: "Punctuation" },
+  { key: "ident", label: "Identifiers" },
 ]
 
-const isDefault = computed(() => {
-  return tokenEntries.every(
-    (entry) =>
-      syntaxColors.value[entry.key] === defaultSyntaxColors.value[entry.key],
-  )
-})
-
-function handleColorChange(key: keyof SyntaxColors, color: string) {
-  updateSyntaxColor(key, color)
-}
+const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
 </script>
 
 <template>
-  <section>
-    <div flex items-center justify-between mb-4>
-      <div flex items-center gap-2 py-2>
-        <div i-lucide-palette text-emerald-500 text-lg></div>
-        <h2 text-base font-semibold text-gray-200>Syntax Highlighting</h2>
-      </div>
-      <Button
-        v-if="!isDefault"
-        icon="i-lucide-rotate-ccw"
-        variant="secondary"
-        @click="resetSyntaxColors"
+  <SettingsSection
+    id="syntax"
+    title="Syntax highlighting"
+    description="Colors for SQL in the editor and previews. Pick a preset, or tune each token with Custom."
+  >
+    <template #actions>
+      <ResetButton v-if="!isSyntaxDefault" @click="selectSyntaxTheme(PUFFIN_SYNTAX_ID)" />
+    </template>
+
+    <div role="radiogroup" aria-label="Syntax theme" grid gap-2.5 p-3 style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))">
+      <ThemeCard
+        v-for="theme in SYNTAX_THEMES"
+        :key="theme.id"
+        :name="theme.name"
+        :selected="syntaxTheme === theme.id"
+        @select="selectSyntaxTheme(theme.id)"
       >
-        Reset
-      </Button>
+        <SqlHighlighter :sql="CARD_SQL" :colors="theme.colors" class="card-code" :style="{ background: theme.background }" />
+      </ThemeCard>
+      <ThemeCard name="Custom" :selected="isCustom" @select="selectSyntaxTheme(CUSTOM_SYNTAX_ID)">
+        <SqlHighlighter v-if="customSyntaxColors" :sql="CARD_SQL" :colors="customSyntaxColors" class="card-code" />
+        <div v-else h-full flex flex-col items-center justify-center gap-1 text-pf-faint bg-pf-bg class="text-[11px]">
+          <span i-lucide-palette text-base></span>
+          Starts from the current colors
+        </div>
+      </ThemeCard>
     </div>
 
-    <!-- Color entries grid -->
-    <div rounded-xl border border-gray-800 bg="gray-900/30">
-      <div
-        v-for="(entry, idx) in tokenEntries"
-        :key="entry.key"
-        flex
-        items-center
-        gap-4
-        px-5
-        py-3.5
-        :class="{ 'border-t border-gray-800': idx > 0 }"
-        hover:bg="gray-800/30"
-        transition-colors
-      >
-        <!-- Color picker -->
-        <ColorPicker
-          :model-value="syntaxColors[entry.key]"
-          @update:model-value="handleColorChange(entry.key, $event)"
+    <div border-t border-pf-line flex flex-wrap>
+      <div v-if="isCustom" min-w-0 py-2 style="flex: 1 1 240px">
+        <ColorField
+          v-for="token in TOKENS"
+          :key="token.key"
+          :label="token.label"
+          :color="syntaxColors[token.key]"
+          @change="updateSyntaxColor(token.key, $event)"
         />
-
-        <!-- Label & example -->
-        <div flex-1 min-w-0>
-          <div text-sm font-medium text-gray-200 mb-1>{{ entry.label }}</div>
-          <div text-xs text-gray-500 font-mono truncate>
-            {{ entry.example }}
-          </div>
-        </div>
-
-        <!-- Hex value -->
-        <code
-          text-xs
-          font-mono
-          text-gray-500
-          bg="gray-800/50"
-          px-2
-          py-1
-          rounded
-        >
-          {{ syntaxColors[entry.key] }}
-        </code>
       </div>
-    </div>
 
-    <!-- Live Preview -->
-    <div mt-6>
-      <div flex items-center gap-2 mb-3>
-        <div i-lucide-eye text-gray-500></div>
-        <span text-sm text-gray-500 font-medium>Live Preview</span>
-      </div>
-      <div rounded-xl border border-gray-800 bg="[#0d1117]" overflow-hidden>
-        <div
-          px-3
-          py-2
-          border-b
-          border-gray-800
-          flex
-          items-center
-          gap-2
-          bg="gray-900/40"
-        >
-          <div i-lucide-code-2 color-gray text-sm></div>
-          <span text-xs text-gray-600>preview.sql</span>
-        </div>
+      <div min-w-0 flex flex-col bg-pf-bg :class="isCustom ? 'border-l border-pf-line rounded-br-10px' : 'rounded-b-10px'" style="flex: 999 1 320px">
+        <div px-3.5 py-2 border-b border-pf-line text-pf-label class="text-[11px]">preview.sql</div>
         <SqlHighlighter :sql="SAMPLE_SQL" class="preview-code" />
       </div>
     </div>
-  </section>
+  </SettingsSection>
 </template>
 
 <style scoped>
 .preview-code {
-  padding: 16px 20px;
-  font-size: 13px;
-  font-family: monospace;
-  line-height: 1.6;
+  padding: 14px;
+  font-size: 12.5px;
+  line-height: 21px;
   overflow-x: auto;
   white-space: pre;
+}
+
+.card-code {
+  height: 100%;
+  padding: 7px 8px;
+  font-size: 9.5px;
+  line-height: 15px;
+  white-space: pre;
+  overflow: hidden;
+  background: rgb(var(--pf-bg));
 }
 </style>

@@ -17,40 +17,45 @@ const model = defineModel<boolean>({ required: true })
 
 <style scoped>
 .switch {
-  width: 32px;
-  height: 18px;
-  border: 1px solid #374151;
-  border-radius: 9999px;
-  background: transparent;
+  width: 36px;
+  height: 20px;
+  border: none;
+  border-radius: 10px;
+  background: rgb(var(--pf-edge));
   cursor: pointer;
   position: relative;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease;
   flex-shrink: 0;
   padding: 0;
 }
 
 .switch:hover {
-  border-color: #4b5563;
+  background: rgb(var(--pf-edge));
+}
+
+.switch:focus-visible {
+  outline: 2px solid rgb(var(--pf-accent-bright) / 0.6);
+  outline-offset: 2px;
 }
 
 .switch-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 9999px;
-  background: #6b7280;
-  transition: all 0.15s ease;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgb(var(--pf-muted));
+  transition: left 0.15s ease, background 0.15s ease;
 }
 
-.switch-on {
-  background: rgba(16, 185, 129, 0.15);
-  border-color: rgba(16, 185, 129, 0.5);
+.switch-on,
+.switch-on:hover {
+  background: rgb(var(--pf-accent));
 }
 
 .switch-on .switch-thumb {
-  left: 16px;
-  background: #10b981;
+  left: 19px;
+  background: rgb(var(--pf-ink));
 }
 </style>

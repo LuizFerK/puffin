@@ -27,7 +27,7 @@ function navigate(path: string) {
     >
       <div flex items-center gap-2>
         <img src="/logo.png" w-8 shadow-lg shadow-green="500/20" />
-        <span text-white font-semibold italic text-xl>Puffin</span>
+        <span text-gray-50 font-semibold italic text-xl>Puffin</span>
       </div>
       <span
         px-1
