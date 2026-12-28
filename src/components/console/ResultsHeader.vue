@@ -3,11 +3,9 @@ import { computed, ref } from "vue"
 import type { QueryResult, PgError } from "../../types"
 import { MAX_RECENT_RESULTS, type ResultEntry } from "../../stores/consoleStore"
 import { formatTime } from "../../helpers/dateHelpers"
-import Button from "../Button.vue"
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu.vue"
 import Tabs, { type TabItem } from "../Tabs.vue"
 import ResultsHeaderCopyToClipboard from "./ResultsHeaderCopyToClipboard.vue"
-import ResultsHeaderPendingEdits from "./ResultsHeaderPendingEdits.vue"
 
 export type ResultView = "results" | "output"
 
@@ -22,6 +20,8 @@ const props = defineProps<{
   entries: ResultEntry[]
   selected: ResultEntry | null
   readOnlyReason: string | null
+  // The shown result is an EXPLAIN plan: the tab reads Plan and the #plan slot brings its controls
+  showsPlan?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -33,6 +33,8 @@ const emit = defineEmits<{
 }>()
 
 const pinned = computed(() => props.entries.filter((entry) => entry.pinned))
+// The Results tab shows the selected entry when it isn't pinned, otherwise the latest one
+const planEntry = computed(() => (props.selected && !props.selected.pinned ? props.selected : recent.value[recent.value.length - 1]))
 const recent = computed(() => props.entries.filter((entry) => !entry.pinned))
 
 // The Results tab shows whatever isn't pinned: the latest run, or an older one picked from the history
@@ -87,107 +89,111 @@ function selectTab(id: string | number) {
 </script>
 
 <template>
-  <div
-    h-10
-    border-b
-    border-gray-800
-    flex
-    items-center
-    px-4
-    gap-5
-    text-xs
-    text-gray-400
-    shrink-0
+  <div class="text-[12.5px]"
+    flex flex-wrap items-center gap-1 pt-2 px-3 border-b border-solid border-pf-line shrink-0
   >
     <Tabs
-      class="-ml-2" size="sm" label="Result views" :items="tabItems" :active="activeTabId"
+      size="sm" label="Result views" :items="tabItems" :active="activeTabId"
       @select="selectTab" @close="(id) => emit('close', Number(id))"
     >
       <template #tab="{ item }">
         <template v-if="item.entry">
-          <span i-lucide-pin text="[10px]" shrink-0 />
-          <span max-w-40 truncate font-mono>{{ oneLine(item.entry.sql) }}</span>
+          <span class="text-[13px]" i-lucide-pin text-emerald-400 shrink-0 />
+          <span max-w-48 truncate>{{ oneLine(item.entry.sql) }}</span>
         </template>
         <template v-else-if="item.id === 'output'">
+          <span class="text-[13px]" i-lucide-terminal shrink-0 />
           Output
-          <span v-if="outputCount" text="[10px]" text-gray-500>{{ outputCount }}</span>
+          <span class="px-[5px] text-[10.5px]"
+            v-if="outputCount" rounded-lg bg-pf-line text-pf-soft leading-4 font-normal
+          >{{ outputCount }}</span>
         </template>
-        <template v-else>Results</template>
+        <template v-else-if="showsPlan">
+          <span class="text-[13px]" i-lucide-list-tree shrink-0 />
+          Plan
+          <span
+            v-if="planEntry?.rolledBack" class="px-1.5 text-[10.5px] bg-blue-400/12" rounded text-blue-300 font-normal
+            title="Analyze ran the statement inside a transaction and rolled it back after measuring it"
+          >rolled back</span>
+        </template>
+        <template v-else>
+          <span class="text-[13px]" i-lucide-table shrink-0 />
+          Results
+        </template>
       </template>
     </Tabs>
 
-    <template v-if="view === 'output'">
-      <div flex-1></div>
-      <Button v-if="outputCount" size="sm" icon="i-lucide-trash-2" title="Clear this tab's output" @click="emit('clear-output')">
-        Clear
-      </Button>
-    </template>
+    <div flex-1 />
 
-    <template v-else>
-      <div v-if="isExecuting && !selected" flex shrink-0 items-center gap-1.5 text-yellow-500 font-medium>
-        <div i-lucide-loader-2 text-xs class="animate-spin"></div>
-        Running...
-      </div>
-
-      <div v-else-if="error" flex shrink-0 items-center gap-1.5 text-red-400 font-medium>
-        <div i-lucide-x-circle text-xs></div>
-        Error
-      </div>
-
-      <template v-else-if="results">
-        <div flex shrink-0 items-center gap-1.5 text-emerald-500 font-medium>
-          <div i-lucide-check-circle text-xs></div>
-          Success
-        </div>
-        <div
-          v-if="results.columns.length && results.rows.length < results.row_count" flex shrink-0 items-center gap-1.5 text-amber-400
-          :title="`Only the first ${results.rows.length} rows are shown`"
+    <div class="text-[11.5px]" flex flex-wrap items-center justify-end gap-3 pb-1.5 text-pf-muted>
+      <template v-if="view === 'output'">
+        <button
+          v-if="outputCount" type="button" class="header-button" title="Clear this tab's output"
+          @click="emit('clear-output')"
         >
-          <div i-lucide-align-justify text-xs></div>
-          {{ results.rows.length }} of {{ results.row_count }} rows
-        </div>
-        <div v-else flex shrink-0 items-center gap-1.5>
-          <div i-lucide-align-justify text-xs></div>
-          {{ results.row_count }} rows
-        </div>
-        <div flex shrink-0 items-center gap-1.5>
-          <div i-lucide-clock text-xs></div>
-          {{ results.elapsed_ms }}ms
-        </div>
-        <div v-if="readOnlyReason" flex shrink-0 items-center gap-1.5 text-gray-500 :title="readOnlyReason">
-          <div i-lucide-lock text-xs></div>
-          Read-only
-        </div>
+          <span class="text-[13px]" i-lucide-trash-2 />
+          Clear
+        </button>
       </template>
 
-      <span v-else shrink-0 text-gray-600>Run a query to see results</span>
+      <template v-else>
+        <span v-if="isExecuting && !selected" flex shrink-0 items-center gap-1.5 text-amber-400>
+          <span i-lucide-loader-circle class="animate-spin text-[13px]" />
+          Running
+        </span>
 
-      <!-- Spacer to push the actions right -->
-      <div flex-1></div>
+        <span v-else-if="error" flex shrink-0 items-center gap-1.5 text-red-400>
+          <span w-1.5 h-1.5 rounded-full bg-red-400 />
+          Error
+        </span>
 
-      <ResultsHeaderPendingEdits v-if="results && !error" />
+        <template v-else-if="results">
+          <span flex shrink-0 items-center gap-1.5 text-emerald-400>
+            <span w-1.5 h-1.5 rounded-full bg-emerald-400 />
+            Success
+          </span>
+          <span
+            v-if="results.columns.length && results.rows.length < results.row_count" shrink-0 text-amber-400
+            :title="`Only the first ${results.rows.length} rows are shown`"
+          >{{ results.rows.length }} of {{ plural(results.row_count, "row") }}</span>
+          <span v-else-if="!showsPlan" shrink-0>{{ plural(results.row_count, "row") }}</span>
+          <span shrink-0>{{ results.elapsed_ms }} ms</span>
+          <span v-if="readOnlyReason" flex shrink-0 items-center gap-1 text-pf-faint :title="readOnlyReason">
+            <span class="text-[12px]" i-lucide-lock />
+            Read-only
+          </span>
+        </template>
 
-      <div flex shrink-0 items-center gap-1>
-        <Button
-          v-if="selected" size="sm" :icon="selected.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'"
+        <span v-else shrink-0 text-pf-faint>Run a query to see results</span>
+
+        <button
+          v-if="recent.length" type="button" class="header-button"
+          :title="`Recent results: the last ${MAX_RECENT_RESULTS} are kept until you pin them`"
+          aria-label="Recent results"
+          @click="openHistory"
+        >
+          <span class="text-[13px]" i-lucide-history />
+          Recent {{ recent.length }}
+        </button>
+        <button
+          v-if="selected" type="button" class="header-button"
           :title="selected.pinned
             ? 'Unpin: the result goes back to the recent results, where newer runs replace it'
             : 'Pin: keep this result in its own tab instead of letting newer runs replace it'"
           @click="emit('pin', selected.id, !selected.pinned)"
-        >{{ selected.pinned ? "Unpin" : "Pin" }}</Button>
-        <Button
-          v-if="recent.length" size="sm" icon="i-lucide-history"
-          :title="`Recent results: the last ${MAX_RECENT_RESULTS} are kept until you pin them`"
-          aria-label="Recent results"
-          @click="openHistory"
-        >{{ recent.length }}</Button>
-      </div>
+        >
+          <span class="text-[13px]" :class="selected.pinned ? 'i-lucide-pin-off' : 'i-lucide-pin'" />
+          {{ selected.pinned ? "Unpin" : "Pin" }}
+        </button>
 
-      <ResultsHeaderCopyToClipboard
-        v-if="results && !error && results.row_count > 0 && results.columns.length > 0"
-        :results="results"
-      />
-    </template>
+        <slot name="plan" />
+
+        <ResultsHeaderCopyToClipboard
+          v-if="!showsPlan && results && !error && results.row_count > 0 && results.columns.length > 0"
+          :results="results"
+        />
+      </template>
+    </div>
 
     <ContextMenu
       v-if="historyMenu"
@@ -198,3 +204,27 @@ function selectTab(id: string | number) {
     />
   </div>
 </template>
+
+<style scoped>
+.header-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(var(--pf-soft));
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.header-button:hover {
+  background: rgb(var(--pf-hover));
+  border-color: rgb(var(--pf-edge-strong));
+  color: rgb(var(--pf-strong));
+}
+</style>

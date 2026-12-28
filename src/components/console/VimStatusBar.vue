@@ -8,14 +8,18 @@ export interface VimModeState {
 
 const props = defineProps<{
   mode: VimModeState
+  vim: boolean
+  // The statement under the cursor, counted from 1, among the editor's statements
+  statement: { index: number; total: number } | null
+  cursor: { line: number; column: number } | null
 }>()
 
 // Full class strings so UnoCSS can extract them
 const MODE_STYLES: Record<string, { label: string; classes: string }> = {
-  normal: { label: "NORMAL", classes: "bg-emerald-500/15 text-emerald-400" },
-  insert: { label: "INSERT", classes: "bg-blue-500/15 text-blue-400" },
-  visual: { label: "VISUAL", classes: "bg-purple-500/15 text-purple-400" },
-  replace: { label: "REPLACE", classes: "bg-red-500/15 text-red-400" },
+  normal: { label: "NORMAL", classes: "bg-emerald-500 text-pf-ink" },
+  insert: { label: "INSERT", classes: "bg-blue-400 text-[#06121F]" },
+  visual: { label: "VISUAL", classes: "bg-violet-400 text-[#120A1F]" },
+  replace: { label: "REPLACE", classes: "bg-red-400 text-[#1F0707]" },
 }
 
 const VISUAL_LABELS: Record<string, string> = {
@@ -26,7 +30,7 @@ const VISUAL_LABELS: Record<string, string> = {
 const modeStyle = computed(() => {
   const style = MODE_STYLES[props.mode.mode] ?? {
     label: props.mode.mode.toUpperCase(),
-    classes: "bg-gray-500/15 text-gray-400",
+    classes: "bg-pf-edge text-pf-soft",
   }
   const label =
     props.mode.mode === "visual" && props.mode.subMode
@@ -43,15 +47,21 @@ defineExpose({ container })
 
 <template>
   <div
-    class="vim-status-bar h-5 shrink-0 flex items-center text-xs font-mono border-t border-gray-800 text-gray-400"
+    class="vim-status-bar h-[26px] shrink-0 flex items-center gap-[14px] px-4 border-b border-solid border-pf-line bg-pf-surface text-[11px] text-pf-label"
   >
     <span
-      class="h-full flex items-center px-2 font-medium transition-colors duration-100"
+      v-if="vim"
+      class="shrink-0 px-1.5 py-px rounded-[3px] text-[10px] leading-[14px] font-bold transition-colors duration-100"
       :class="modeStyle.classes"
     >
       {{ modeStyle.label }}
     </span>
-    <div ref="container" class="vim-status-content flex-1 min-w-0 h-full flex items-center px-2 whitespace-pre overflow-hidden"></div>
+    <span v-if="statement" shrink-0>Statement {{ statement.index }} of {{ statement.total }}</span>
+    <!-- monaco-vim renders its ex prompt and messages here -->
+    <div ref="container" class="vim-status-content flex-1 min-w-0 h-full flex items-center whitespace-pre overflow-hidden text-pf-soft"></div>
+    <span v-if="cursor" shrink-0>Ln {{ cursor.line }}, Col {{ cursor.column }}</span>
+    <span v-if="vim" shrink-0>vim</span>
+    <span shrink-0>PostgreSQL</span>
   </div>
 </template>
 

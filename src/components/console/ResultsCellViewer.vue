@@ -67,14 +67,14 @@ function save() {
   <Modal :open="open" wide :title="columnName" @close="emit('close')">
     <div flex flex-col gap-3>
       <div flex items-center gap-3 text-xs font-mono>
-        <span text-gray-500>{{ typeName }}</span>
-        <span v-if="isNull" text-gray-600 italic>NULL</span>
-        <span v-if="readOnly" flex items-center gap-1 text-gray-500>
+        <span text-pf-faint>{{ typeName }}</span>
+        <span v-if="isNull" text-pf-dim>NULL</span>
+        <span v-if="readOnly" flex items-center gap-1 text-pf-faint>
           <span i-lucide-lock></span>{{ readOnly }}
         </span>
         <span v-else-if="error" text-red-400>{{ error }}</span>
       </div>
-      <div ref="container" h="[60vh]" border border-gray-800 rounded-lg overflow-hidden></div>
+      <div ref="container" h="[60vh]" border border-solid border-pf-edge rounded-lg overflow-hidden></div>
     </div>
 
     <template #footer>

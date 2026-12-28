@@ -16,7 +16,12 @@ const previewError = ref<string | null>(null)
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
-const label = computed(() => plural(pending.value.size, "pending change"))
+defineProps<{
+  // The tab's session has an open transaction, which the edits then join
+  inTransaction: boolean
+}>()
+
+const label = computed(() => plural(pending.value.size, "pending edit"))
 
 const rowCount = computed(() => rowUpdates.value.updates.length)
 
@@ -46,6 +51,11 @@ async function togglePreview() {
   }
 }
 
+function openPreview() {
+  openConfirm()
+  void togglePreview()
+}
+
 function confirmApply() {
   showConfirm.value = false
   apply()
@@ -53,35 +63,30 @@ function confirmApply() {
 </script>
 
 <template>
-  <template v-if="pending.size > 0">
-    <span text-amber-400>{{ label }}</span>
-
-    <button
-      class="header-action"
-      text-gray-500
-      hover:text-gray-300
-      title="Discard changes"
-      :disabled="isApplying"
-      @click="discardAll"
-    >
-      <div i-lucide-undo-2 text-xs></div>
+  <div
+    v-if="pending.size > 0"
+    flex flex-wrap items-center gap-2.5 px-4 py-2 border-b border-solid border-pf-line shrink-0
+    class="bg-amber-400/6 text-[11.5px]"
+  >
+    <span class="text-[13px]" i-lucide-pencil-line text-amber-400 shrink-0 />
+    <span text-amber-300 shrink-0>{{ label }}</span>
+    <span text-pf-muted truncate>{{ inTransaction
+      ? "Applies inside the open transaction, through a savepoint"
+      : "Applies in a single transaction" }}</span>
+    <div flex-1 />
+    <button type="button" class="bar-button" title="Review the UPDATE statements before applying them" :disabled="isApplying" @click="openPreview">
+      Preview SQL
+    </button>
+    <button type="button" class="bar-button" title="Discard changes" :disabled="isApplying" @click="discardAll">
       Discard
     </button>
-
     <button
-      class="header-action"
-      text-emerald-500
-      hover:text-emerald-400
-      font-medium
-      title="Apply changes"
-      :disabled="isApplying"
-      @click="openConfirm"
+      type="button" class="bar-button bar-button--primary" title="Apply changes" :disabled="isApplying" @click="openConfirm"
     >
-      <div v-if="isApplying" i-lucide-loader-2 text-xs class="animate-spin"></div>
-      <div v-else i-lucide-check text-xs></div>
-      Apply
+      <span v-if="isApplying" i-lucide-loader-circle class="animate-spin" />
+      {{ pending.size === 1 ? "Apply edit" : "Apply edits" }}
     </button>
-  </template>
+  </div>
 
   <Modal
     :open="showConfirm"
@@ -103,9 +108,9 @@ function confirmApply() {
 
       <div
         v-if="showPreview"
-        bg="[#0d1117]"
+        bg-pf-bg
         border
-        border-gray-800
+        border-pf-edge
         rounded-lg
         p-4
         max-h-80
@@ -163,14 +168,41 @@ function confirmApply() {
 </template>
 
 <style scoped>
-.header-action {
+.bar-button {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgb(var(--pf-edge));
+  border-radius: 5px;
   background: transparent;
-  border: none;
-  outline: none;
+  color: rgb(var(--pf-soft));
+  font: inherit;
   cursor: pointer;
-  transition: color 0.2s;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bar-button:hover:not(:disabled) {
+  background: rgb(var(--pf-hover));
+  color: rgb(var(--pf-strong));
+}
+
+.bar-button--primary {
+  padding: 0 10px;
+  border-color: transparent;
+  background: rgb(var(--pf-accent) / 0.1);
+  color: rgb(var(--pf-accent-bright));
+}
+
+.bar-button--primary:hover:not(:disabled) {
+  background: rgb(var(--pf-accent) / 0.2);
+  color: rgb(var(--pf-accent-bright));
+}
+
+.bar-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 </style>

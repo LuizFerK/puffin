@@ -38,15 +38,15 @@ onMounted(() => {
     type="text"
     spellcheck="false"
     w-full
-    py-2.5
-    px-4
-    bg-gray-900
-    text-xs
+    py-1.5
+    px-3
+    bg-pf-well
+
     font-mono
-    text-gray-200
+    text-pf-strong
     border-none
     outline-none
-    class="cell-editor"
+    class="cell-editor text-[12px]"
     :class="{ invalid: error }"
     :title="error ?? undefined"
     @keydown.enter.prevent="onEnter"
@@ -58,10 +58,10 @@ onMounted(() => {
 <style scoped>
 /* Inset ring instead of a border so the row height doesn't change while editing */
 .cell-editor {
-  box-shadow: inset 0 0 0 1px #047857;
+  box-shadow: inset 0 0 0 1px rgb(var(--pf-accent-bright) / 0.7);
 }
 
 .cell-editor.invalid {
-  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.7);
 }
 </style>

@@ -132,6 +132,8 @@ export interface ResultEntry {
   result: QueryResult
   // Pinned results stay until closed; the others are dropped once newer ones push them out
   pinned: boolean
+  // An Analyze run, whose statement was undone after it was measured
+  rolledBack?: boolean
 }
 
 // Keeps every pinned result, the shown one and the most recent others with rows.
@@ -604,7 +606,10 @@ async function runStatement(
     )
     setRunStatus(tab, run, "succeeded")
     if (tab.params.value === params) {
-      tab.addResult({ sql: query, params, target: `${connectionLabel(connection)} / ${params.database}`, at: Date.now(), result })
+      tab.addResult({
+        sql: query, params, target: `${connectionLabel(connection)} / ${params.database}`, at: Date.now(), result,
+        rolledBack: prepared.rollBack,
+      })
       tab.record({
         kind: "command", text: query, sql: query, command, notices, elapsedMs: result.elapsed_ms,
         rowCount: result.columns?.length || COUNTED.has(command) ? result.row_count : undefined,

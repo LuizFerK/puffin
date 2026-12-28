@@ -1,94 +1,108 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onBeforeUnmount, ref, watch } from "vue"
 import type { ExplainQuery, PlanNode } from "../../sql/explain/plan"
-import {
-  formatBlocks,
-  formatBuffers,
-  formatFactor,
-  formatMisestimate,
-  formatMs,
-  formatPercent,
-  formatRows,
-  misestimateSeverity,
-  timeSeverity,
-  type Severity,
-} from "../../sql/explain/format"
-import Button from "../Button.vue"
-import Tabs from "../Tabs.vue"
+import { formatBuffers, formatMs } from "../../sql/explain/format"
+import { defaultNode, slowestNode, statCells } from "../../sql/explain/view"
+import PlanNodePanel from "./explain/PlanNodePanel.vue"
+import PlanNodeRow from "./explain/PlanNodeRow.vue"
+import PlanStats from "./explain/PlanStats.vue"
+import type { PlanView } from "./explain/PlanControls.vue"
 
+// The view toggle, details switch and copy button live in the results tab row, which owns their state
 const props = defineProps<{
   queries: ExplainQuery[]
   // The result cell the plans came from, for the JSON view
   raw: unknown
+  view: PlanView
+  showDetails: boolean
 }>()
 
-const emit = defineEmits<{
-  copy: [e: MouseEvent, text: string]
-}>()
+// The side panel wraps under the tree when both don't fit (520px + 300px, as their flex bases say)
+const body = ref<HTMLElement | null>(null)
+const stacked = ref(false)
+const observer = new ResizeObserver(([entry]) => { stacked.value = entry.contentRect.width < 820 })
+watch(body, (element, previous) => {
+  if (previous) observer.unobserve(previous)
+  if (element) observer.observe(element)
+})
+onBeforeUnmount(() => observer.disconnect())
 
-type PlanView = "plan" | "json"
+// A statement that rules rewrite into several has one plan each; one shows at a time
+const queryIndex = ref(0)
+const query = computed(() => props.queries[Math.min(queryIndex.value, props.queries.length - 1)])
 
-const view = ref<PlanView>("plan")
-const viewItems: { id: PlanView }[] = [{ id: "plan" }, { id: "json" }]
-const showDetails = ref(true)
+// Collapsed node ids and the selected one, per plan; a new result starts expanded, on its slowest node
+const collapsed = ref(new Set<number>())
+const selectedId = ref<number | null>(null)
 
-// Collapsed nodes by query index and node id; a new plan starts fully expanded
-const collapsed = ref(new Set<string>())
-watch(() => props.queries, () => { collapsed.value = new Set() })
+function reset() {
+  collapsed.value = new Set()
+  selectedId.value = null
+}
+watch(() => props.queries, () => {
+  queryIndex.value = 0
+  reset()
+})
+watch(queryIndex, reset)
 
-const collapseKey = (queryIndex: number, node: PlanNode) => `${queryIndex}:${node.id}`
+const selected = computed<PlanNode>(() =>
+  query.value.nodes.find((node) => node.id === selectedId.value) ?? defaultNode(query.value),
+)
 
-function toggle(queryIndex: number, node: PlanNode) {
-  const key = collapseKey(queryIndex, node)
+function toggle(node: PlanNode) {
   const next = new Set(collapsed.value)
-  if (!next.delete(key)) next.add(key)
+  if (!next.delete(node.id)) next.add(node.id)
   collapsed.value = next
 }
 
-function isHidden(queryIndex: number, node: PlanNode) {
+function isHidden(node: PlanNode) {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if (collapsed.value.has(collapseKey(queryIndex, parent))) return true
+    if (collapsed.value.has(parent.id)) return true
   }
   return false
 }
 
-const visibleNodes = (queryIndex: number, query: ExplainQuery) => query.nodes.filter((node) => !isHidden(queryIndex, node))
+const visibleNodes = computed(() => query.value.nodes.filter((node) => !isHidden(node)))
 
 // Nodes are depth-first, so a node's subtree is the run of deeper nodes right after it
-function descendantCount(query: ExplainQuery, node: PlanNode) {
+function descendantCount(node: PlanNode) {
+  const { nodes } = query.value
   let index = node.id
-  while (index < query.nodes.length && query.nodes[index].depth > node.depth) index++
+  while (index < nodes.length && nodes[index].depth > node.depth) index++
   return index - node.id
+}
+
+const stats = computed(() => statCells(query.value))
+// Drawn red like the mockup's hot node, unless no node stands out at all
+const slowest = computed(() => {
+  const node = slowestNode(query.value)
+  return node && (node.share ?? 0) > 0.1 ? node : null
+})
+
+const columns = computed(() => {
+  if (!query.value.analyzed) return "minmax(0, 1fr) 150px 100px 56px"
+  return query.value.timed ? "minmax(0, 1fr) 190px 150px 56px" : "minmax(0, 1fr) 150px 56px"
+})
+
+const headers = computed(() => {
+  if (!query.value.analyzed) return ["NODE", "COST · START..TOTAL", "ROWS · EST.", "WIDTH"]
+  const time = query.value.timed ? ["SELF TIME"] : []
+  return ["NODE", ...time, "ROWS · ACTUAL / EST.", "LOOPS"]
+})
+
+const HEADER_TITLES: Record<string, string> = {
+  "SELF TIME": "Time spent in the node itself, without its children, and its share of the execution time",
+  "ROWS · ACTUAL / EST.": "Rows per loop the node produced, against the planner's estimate",
+  "COST · START..TOTAL": "The planner's estimated cost to the first row and to the last",
+  WIDTH: "Estimated average row width in bytes",
 }
 
 const json = computed(() => JSON.stringify(props.raw, null, 2))
 
-// Estimates only, so there's no time or actual rows to show anywhere
-const analyzed = computed(() => props.queries.some((query) => query.analyzed))
-
-const SEVERITY_CLASS: Record<Severity, string> = {
-  none: "",
-  low: "bg-amber-500/10 text-amber-300",
-  medium: "bg-orange-500/20 text-orange-300",
-  high: "bg-red-500/25 text-red-300",
-}
-
-function rowsTitle(node: PlanNode) {
-  const planned = `Planned ${formatRows(node.estimate.rows)} per loop`
-  if (!node.actual) return planned
-  return `${formatRows(node.totalRows ?? 0)} rows over ${node.actual.loops} loops · ${planned}`
-}
-
-function misestimateTitle(node: PlanNode) {
-  if (!node.misestimate?.direction) return "The planner estimated the rows exactly"
-  const way = node.misestimate.direction === "under" ? "more" : "fewer"
-  return `${formatFactor(node.misestimate.factor)} times ${way} rows than the planner estimated`
-}
-
-function buffersTitle(node: PlanNode) {
-  if (!node.buffers || !node.exclusiveBuffers) return ""
-  return `Own: ${formatBuffers(node.exclusiveBuffers)}\nWith children: ${formatBuffers(node.buffers)}`
-}
+const hasExtras = computed(() => {
+  const q = query.value
+  return q.triggers.length > 0 || Object.keys(q.settings).length > 0 || q.jit !== null || q.planningBuffers !== null
+})
 
 function jitSummary(jit: Record<string, unknown>) {
   const functions = typeof jit.Functions === "number" ? `${jit.Functions} functions` : null
@@ -96,177 +110,98 @@ function jitSummary(jit: Record<string, unknown>) {
   const total = typeof timing?.Total === "number" ? formatMs(timing.Total) : null
   return [functions, total].filter(Boolean).join(" · ")
 }
+
+const segmentClass = (active: boolean) =>
+  active ? "bg-pf-line text-pf-strong" : "bg-transparent text-pf-muted hover:text-pf-strong"
 </script>
 
 <template>
-  <div flex-1 flex flex-col min-h-0>
-    <div h-8 border-b border-gray="800/60" flex items-center px-4 gap-5 text-xs text-gray-400 shrink-0>
-      <Tabs class="-ml-2" size="sm" label="Plan views" :items="viewItems" :active="view" @select="(id) => (view = id)">
-        <template #tab="{ item }">{{ item.id === "plan" ? "Plan" : "JSON" }}</template>
-      </Tabs>
-
-      <template v-if="queries.length === 1">
-        <div v-if="queries[0].planningTime !== null" flex shrink-0 items-center gap-1.5 title="Planning time">
-          <div i-lucide-compass text-xs></div>
-          {{ formatMs(queries[0].planningTime) }}
-        </div>
-        <div v-if="queries[0].executionTime !== null" flex shrink-0 items-center gap-1.5 title="Execution time">
-          <div i-lucide-timer text-xs></div>
-          {{ formatMs(queries[0].executionTime) }}
-        </div>
-      </template>
-      <div
-        v-if="!analyzed" flex shrink-0 items-center gap-1.5 text-amber-400
-        title="Without ANALYZE the plan only has the planner's estimates. ANALYZE runs the statement to measure it."
-      >
-        <div i-lucide-info text-xs></div>
-        Estimates only
+  <div flex-1 flex flex-col min-h-0 bg-pf-surface text="pf-text [12.5px]">
+    <div v-if="queries.length > 1 || !query.analyzed || !query.timed" h-10 shrink-0 flex items-center gap-2.5 px-4 border-b border-pf-line>
+      <div v-if="queries.length > 1" flex h-6.5 p-0.5 border border-pf-edge rounded-md text="[11.5px]" role="tablist" aria-label="Plans">
+        <button
+          v-for="(_, index) in queries" :key="index"
+          type="button" role="tab" :aria-selected="index === queryIndex"
+          px-2.5 rounded border-none cursor-pointer :class="segmentClass(index === queryIndex)"
+          @click="queryIndex = index"
+        >
+          Query {{ index + 1 }}
+        </button>
       </div>
 
-      <div flex-1></div>
-
-      <Button
-        v-if="view === 'plan'" size="sm" :icon="showDetails ? 'i-lucide-eye-off' : 'i-lucide-eye'"
-        title="Each node's conditions, keys and counters" @click="showDetails = !showDetails"
+      <span
+        v-if="!query.analyzed"
+        flex items-center gap-1.5 h-5.5 px-1.5 rounded text="[10.5px] [#FCD34D]" class="bg-amber-400/12"
+        title="Without ANALYZE the plan only has the planner's estimates. ANALYZE runs the statement to measure it."
       >
-        {{ showDetails ? "Hide details" : "Show details" }}
-      </Button>
-      <Button v-else size="sm" icon="i-lucide-copy" title="Copy the plan as JSON" @click="(e: MouseEvent) => emit('copy', e, json)">
-        Copy
-      </Button>
+        <div i-lucide-info text-xs></div>Estimates only
+      </span>
+      <span
+        v-else-if="!query.timed"
+        flex items-center gap-1.5 h-5.5 px-1.5 rounded bg-pf-line text="[10.5px] pf-soft"
+        title="ANALYZE ran with TIMING OFF: rows and loops were counted, time was not"
+      >
+        <div i-lucide-timer-off text-xs></div>Timing off
+      </span>
+
     </div>
 
-    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text-xs font-mono text-gray-300>{{ json }}</pre>
+    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text="[11.5px] pf-text" leading="[1.6]" font-mono>{{ json }}</pre>
 
-    <div v-else flex-1 overflow-auto>
-      <section v-for="(query, q) in queries" :key="q" mb-4>
-        <div v-if="queries.length > 1" px-4 pt-3 pb-1 text-xs text-gray-500 font-medium>
-          Query {{ q + 1 }}
-          <span v-if="query.executionTime !== null" font-normal> · {{ formatMs(query.executionTime) }}</span>
+    <template v-else>
+      <PlanStats :cells="stats" />
+
+      <div ref="body" flex-1 min-h-0 overflow-auto flex flex-wrap>
+        <div min-w-0 :style="{ flex: '999 1 520px' }">
+          <div
+            grid gap-3 px-4 py-2 sticky top-0 z-1 bg-pf-surface border-b border-pf-line
+            text="[10.5px] pf-faint" tracking="[0.06em]"
+            :style="{ gridTemplateColumns: columns }"
+          >
+            <span
+              v-for="(header, index) in headers" :key="header"
+              :class="index === headers.length - 1 ? 'text-right' : ''" :title="HEADER_TITLES[header]"
+            >{{ header }}</span>
+          </div>
+
+          <PlanNodeRow
+            v-for="node in visibleNodes" :key="node.id"
+            :node="node" :query="query" :columns="columns"
+            :selected="node.id === selected.id"
+            :hot="node === slowest"
+            :collapsed="collapsed.has(node.id)"
+            :hidden-count="collapsed.has(node.id) ? descendantCount(node) : 0"
+            :show-details="showDetails"
+            @select="selectedId = node.id"
+            @toggle="toggle(node)"
+          />
+
+          <div v-if="hasExtras" px-4 py-3 flex flex-col gap-1 text="[11px] pf-muted" leading="[1.6]">
+            <div v-if="query.planningBuffers">
+              <span text-pf-faint>Planning buffers:</span> {{ formatBuffers(query.planningBuffers) }}
+            </div>
+            <div v-for="(trigger, index) in query.triggers" :key="index">
+              <span text-pf-faint>Trigger:</span> {{ trigger.name }}<template v-if="trigger.relation"> on {{ trigger.relation }}</template>
+              <template v-if="trigger.time !== null"> · {{ formatMs(trigger.time) }}</template>
+              <template v-if="trigger.calls !== null"> · {{ trigger.calls }} calls</template>
+            </div>
+            <div v-if="Object.keys(query.settings).length">
+              <span text-pf-faint>Settings:</span>
+              {{ Object.entries(query.settings).map(([name, value]) => `${name} = ${value}`).join(", ") }}
+            </div>
+            <div v-if="query.jit">
+              <span text-pf-faint>JIT:</span> {{ jitSummary(query.jit) }}
+            </div>
+          </div>
         </div>
 
-        <table text-left text-xs font-mono border-collapse w-full>
-          <thead>
-            <tr text-gray-500 border-b border-gray="800/60" whitespace-nowrap>
-              <th font-medium uppercase py-3 px-4 w-12>#</th>
-              <template v-if="query.timed">
-                <th font-medium py-3 px-4 text-right title="Time spent in the node itself, without its children">exclusive</th>
-                <th font-medium py-3 px-4 text-right title="Time spent in the node and everything below it">inclusive</th>
-              </template>
-              <template v-if="query.analyzed">
-                <th font-medium py-3 px-4 text-right title="How many times the row estimate was off: ↑ more rows than estimated, ↓ fewer">rows×</th>
-                <th font-medium py-3 px-4 text-right title="Rows per loop">rows</th>
-                <th font-medium py-3 px-4 text-right>loops</th>
-                <th v-if="query.root.buffers" font-medium py-3 px-4 text-right title="Shared blocks the node read itself: hit in shared buffers, read from outside">buffers</th>
-              </template>
-              <template v-else>
-                <th font-medium py-3 px-4 text-right title="Estimated total cost">cost</th>
-                <th font-medium py-3 px-4 text-right title="Estimated rows per loop">rows</th>
-              </template>
-              <th font-medium py-3 px-4 w-full>node</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="node in visibleNodes(q, query)"
-              :key="node.id"
-              border-b border-gray="800/40" hover:bg-gray="800/20" transition-colors align-top
-              :class="node.neverExecuted ? 'opacity-50' : ''"
-            >
-              <td py-2 px-4 text-gray-500>{{ node.id }}</td>
-
-              <template v-if="query.timed">
-                <td
-                  py-2 px-4 text-right whitespace-nowrap
-                  :class="SEVERITY_CLASS[timeSeverity(node.share)] || 'text-gray-300'"
-                  :title="node.share === null ? undefined : `${formatPercent(node.share)} of the execution time`"
-                >
-                  {{ node.exclusiveTime === null ? "" : formatMs(node.exclusiveTime) }}
-                </td>
-                <td py-2 px-4 text-right whitespace-nowrap text-gray-400>
-                  {{ node.inclusiveTime === null ? "" : formatMs(node.inclusiveTime) }}
-                </td>
-              </template>
-
-              <template v-if="query.analyzed">
-                <td
-                  py-2 px-4 text-right whitespace-nowrap
-                  :class="SEVERITY_CLASS[misestimateSeverity(node.misestimate)] || 'text-gray-400'"
-                  :title="node.misestimate ? misestimateTitle(node) : undefined"
-                >
-                  {{ node.misestimate ? formatMisestimate(node.misestimate) : "" }}
-                </td>
-                <td py-2 px-4 text-right whitespace-nowrap text-gray-300 :title="rowsTitle(node)">
-                  {{ node.actual ? formatRows(node.actual.rows) : "" }}
-                </td>
-                <td py-2 px-4 text-right whitespace-nowrap text-gray-400>{{ node.actual?.loops ?? "" }}</td>
-                <td v-if="query.root.buffers" py-2 px-4 text-right whitespace-nowrap text-gray-400 :title="buffersTitle(node)">
-                  <template v-if="node.exclusiveBuffers && (node.exclusiveBuffers.sharedHit || node.exclusiveBuffers.sharedRead)">
-                    {{ formatBlocks(node.exclusiveBuffers.sharedHit) }}
-                    <span v-if="node.exclusiveBuffers.sharedRead" text-amber-300> · {{ formatBlocks(node.exclusiveBuffers.sharedRead) }}</span>
-                  </template>
-                </td>
-              </template>
-              <template v-else>
-                <td py-2 px-4 text-right whitespace-nowrap text-gray-400>{{ node.estimate.totalCost.toFixed(2) }}</td>
-                <td py-2 px-4 text-right whitespace-nowrap text-gray-300>{{ formatRows(node.estimate.rows) }}</td>
-              </template>
-
-              <td py-2 pr-4>
-                <div flex items-start gap-1 :style="{ paddingLeft: `${node.depth * 16}px` }">
-                  <button
-                    v-if="node.children.length"
-                    type="button" class="shrink-0 mt-px p-0.5 rounded text-gray-500 hover:text-gray-200 hover:bg-white/10 cursor-pointer"
-                    :aria-label="collapsed.has(collapseKey(q, node)) ? 'Expand node' : 'Collapse node'"
-                    :aria-expanded="!collapsed.has(collapseKey(q, node))"
-                    @click="toggle(q, node)"
-                  >
-                    <div block text="[10px]" :class="collapsed.has(collapseKey(q, node)) ? 'i-lucide-chevron-right' : 'i-lucide-chevron-down'"></div>
-                  </button>
-                  <div v-else shrink-0 w-3.5></div>
-
-                  <div min-w-0>
-                    <div>
-                      <span v-if="node.subplanName" text-gray-500 mr-2>{{ node.subplanName }}</span>
-                      <span text-gray-200>{{ node.title }}</span>
-                      <span v-if="node.neverExecuted" text-gray-500 italic> (never executed)</span>
-                      <span
-                        v-if="collapsed.has(collapseKey(q, node))" text-gray-600 ml-2
-                      >{{ descendantCount(query, node) }} hidden</span>
-                    </div>
-                    <div v-if="showDetails && node.details.length" mt-0.5 text-gray-500 break-words>
-                      <div v-for="detail in node.details" :key="detail.label">
-                        <span text-gray-600>{{ detail.label }}:</span> {{ detail.value }}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        <div
-          v-if="query.triggers.length || Object.keys(query.settings).length || query.jit || query.planningBuffers"
-          px-4 pt-3 text-xs text-gray-500 flex flex-col gap-1
+        <aside
+          :style="{ flex: '1 1 300px' }" min-w-0 border-pf-line bg-pf-bg aria-label="Selected node"
+          :class="stacked ? 'border-t' : 'border-l'"
         >
-          <div v-if="query.planningBuffers">
-            <span text-gray-600>Planning buffers:</span> {{ formatBuffers(query.planningBuffers) }}
-          </div>
-          <div v-for="(trigger, index) in query.triggers" :key="index">
-            <span text-gray-600>Trigger:</span> {{ trigger.name }}<template v-if="trigger.relation"> on {{ trigger.relation }}</template>
-            <template v-if="trigger.time !== null"> · {{ formatMs(trigger.time) }}</template>
-            <template v-if="trigger.calls !== null"> · {{ trigger.calls }} calls</template>
-          </div>
-          <div v-if="Object.keys(query.settings).length">
-            <span text-gray-600>Settings:</span>
-            {{ Object.entries(query.settings).map(([name, value]) => `${name} = ${value}`).join(", ") }}
-          </div>
-          <div v-if="query.jit">
-            <span text-gray-600>JIT:</span> {{ jitSummary(query.jit) }}
-          </div>
-        </div>
-      </section>
-    </div>
+          <PlanNodePanel :node="selected" :hot="selected === slowest" />
+        </aside>
+      </div>
+    </template>
   </div>
 </template>

@@ -8,10 +8,10 @@ const props = defineProps<{ entries: OutputEntry[] }>()
 const emit = defineEmits<{ "append-sql": [sql: string] }>()
 
 const FATE_CLASS: Record<ChangeFate, string> = {
-  uncommitted: "text-amber-400 bg-amber-500/10",
-  aborted: "text-red-400 bg-red-500/10",
-  committed: "text-emerald-400 bg-emerald-500/10",
-  "rolled back": "text-gray-400 bg-white/5",
+  uncommitted: "text-amber-400",
+  aborted: "text-red-400",
+  committed: "text-emerald-400",
+  "rolled back": "text-pf-muted",
 }
 
 const FATE_TITLE: Record<ChangeFate, string> = {
@@ -23,6 +23,16 @@ const FATE_TITLE: Record<ChangeFate, string> = {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
+// The mark and color of a command: how it ended, or what became of its change
+function status(entry: OutputEntry) {
+  if (isCancelled(entry.error)) return { mark: "⊘", color: "text-amber-400" }
+  if (entry.error) return { mark: "✕", color: "text-red-400" }
+  if (entry.fate === "uncommitted") return { mark: "●", color: "text-amber-400" }
+  if (entry.fate === "aborted") return { mark: "●", color: "text-red-400" }
+  if (entry.fate === "rolled back") return { mark: "↺", color: "text-pf-muted" }
+  return { mark: "✓", color: "text-emerald-400" }
+}
+
 function summary(entry: OutputEntry) {
   if (isCancelled(entry.error)) return "Cancelled"
   if (entry.error) return "Error"
@@ -31,9 +41,8 @@ function summary(entry: OutputEntry) {
 }
 
 function summaryClass(entry: OutputEntry) {
-  if (isCancelled(entry.error)) return "text-amber-400"
-  if (entry.error) return "text-red-400"
-  return entry.shownRows === undefined ? "text-gray-300" : "text-amber-400"
+  if (entry.shownRows !== undefined && !entry.error) return "text-amber-400"
+  return status(entry).color
 }
 
 const oneLine = (sql: string) => sql.replace(/\s+/g, " ").trim()
@@ -64,58 +73,61 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
 </script>
 
 <template>
-  <div ref="list" flex-1 min-h-0 overflow-y-auto py-2 font-mono text-xs leading-5 bg="[#0d1117]">
-    <div v-if="!entries.length" h-full flex flex-col items-center justify-center gap-2 text-gray-600 font-sans>
-      <div i-lucide-scroll-text text-3xl text-gray-800></div>
-      <span text-sm>Statements run in this tab, their row counts and server messages show up here</span>
+  <div class="text-[12px] leading-[18px]" ref="list" flex-1 min-h-0 overflow-y-auto py-2 >
+    <div v-if="!entries.length" h-full flex flex-col items-center justify-center gap-2 px-6 text-center text-pf-faint>
+      <div i-lucide-scroll-text text-2xl text-pf-dim></div>
+      <span>Statements run in this tab, their row counts and server messages show up here</span>
     </div>
 
     <template v-for="entry in entries" :key="entry.id">
-      <div v-if="entry.kind === 'target'" flex items-center gap-2 px-4 pt-3 pb-1 text-gray-500>
+      <div class="text-[11px]" v-if="entry.kind === 'target'" flex items-center gap-2 px-4 pt-3 pb-1.5 text-pf-faint >
         <div i-lucide-database shrink-0></div>
         <span shrink-0>{{ entry.text }}</span>
-        <div flex-1 h-px bg-gray-800></div>
+        <div flex-1 h-px bg-pf-line></div>
       </div>
 
-      <div v-else-if="entry.kind === 'event'" flex gap-3 px-4 py-0.5 text-amber-400>
-        <span text-gray-600 shrink-0>{{ formatTime(entry.at) }}</span>
-        <span>{{ entry.text }}</span>
+      <div v-else-if="entry.kind === 'event'" class="output-row" border-b border-solid border-b-pf-raised>
+        <span text-pf-faint>{{ formatTime(entry.at) }}</span>
+        <span text-amber-400>!</span>
+        <span col-span-3 text-amber-400>{{ entry.text }}</span>
       </div>
 
-      <div v-else class="group" flex gap-3 px-4 py-0.5 hover:bg-white="/3">
-        <span text-gray-600 shrink-0>{{ formatTime(entry.at) }}</span>
-        <div flex-1 min-w-0>
-          <div flex items-center gap-2 min-w-0>
-            <span font-semibold text-gray-200 shrink-0>{{ entry.command }}</span>
-            <span v-if="summary(entry)" shrink-0 :class="summaryClass(entry)">{{ summary(entry) }}</span>
-            <span v-if="entry.elapsedMs !== undefined" text-gray-600 shrink-0>{{ entry.elapsedMs }} ms</span>
-            <span
-              v-if="entry.fate" px-1.5 rounded text="[10px]" font-sans font-semibold shrink-0
-              :class="FATE_CLASS[entry.fate]" :title="FATE_TITLE[entry.fate]"
-            >{{ entry.fate }}</span>
-            <span v-if="entry.text !== entry.command" text-gray-500 truncate :title="entry.text">{{ oneLine(entry.text) }}</span>
-            <div v-if="entry.sql" ml-auto flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity>
-              <button
-                type="button" p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-white="/5" cursor-pointer
-                :title="copiedId === entry.id ? 'Copied!' : 'Copy the statement'" @click="copy(entry)"
-              >
-                <div :class="copiedId === entry.id ? 'i-lucide-check text-emerald-400' : 'i-lucide-copy'"></div>
-              </button>
-              <button
-                type="button" p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-white="/5" cursor-pointer
-                title="Append the statement to the editor" @click="emit('append-sql', entry.sql!)"
-              >
-                <div i-lucide-text-cursor-input></div>
-              </button>
-            </div>
-          </div>
+      <div v-else class="group output-row" border-b border-solid border-b-pf-raised hover:bg-pf-hover>
+        <span text-pf-faint>{{ formatTime(entry.at) }}</span>
+        <span :class="status(entry).color">{{ status(entry).mark }}</span>
+        <span min-w-0 truncate text-pf-text :title="entry.text">{{ oneLine(entry.text) }}</span>
+        <span class="text-[11px]" flex items-center gap-1.5 whitespace-nowrap>
+          <span v-if="summary(entry)" :class="summaryClass(entry)">{{ summary(entry) }}</span>
+          <template v-if="entry.elapsedMs !== undefined">
+            <span v-if="summary(entry)" text-pf-dim>·</span>
+            <span text-pf-muted>{{ entry.elapsedMs }} ms</span>
+          </template>
+          <template v-if="entry.fate">
+            <span v-if="summary(entry) || entry.elapsedMs !== undefined" text-pf-dim>·</span>
+            <span :class="FATE_CLASS[entry.fate]" :title="FATE_TITLE[entry.fate]">{{ entry.fate }}</span>
+          </template>
+        </span>
+        <span flex items-center gap-0.5 w-13 justify-end opacity-0 group-hover:opacity-100 transition-opacity>
+          <template v-if="entry.sql">
+            <button
+              type="button" class="output-action"
+              :title="copiedId === entry.id ? 'Copied!' : 'Copy the statement'" @click="copy(entry)"
+            >
+              <div :class="copiedId === entry.id ? 'i-lucide-check text-emerald-400' : 'i-lucide-copy'"></div>
+            </button>
+            <button type="button" class="output-action" title="Append the statement to the editor" @click="emit('append-sql', entry.sql!)">
+              <div i-lucide-text-cursor-input></div>
+            </button>
+          </template>
+        </span>
+        <div v-if="(entry.error && !isCancelled(entry.error)) || entry.notices?.length" col-start-3 col-span-3>
           <template v-if="entry.error && !isCancelled(entry.error)">
             <div text-red-400 whitespace-pre-wrap>{{ capitalize(entry.error.detail) }}</div>
-            <div v-if="entry.error.hint" text-red-500 opacity-70 whitespace-pre-wrap>{{ entry.error.hint }}</div>
+            <div v-if="entry.error.hint" text-pf-muted whitespace-pre-wrap>Hint: {{ entry.error.hint }}</div>
           </template>
           <div
             v-for="(notice, i) in entry.notices" :key="i" whitespace-pre-wrap
-            :class="notice.severity === 'WARNING' ? 'text-amber-400' : 'text-gray-400'"
+            :class="notice.severity === 'WARNING' ? 'text-amber-400' : 'text-pf-muted'"
           >
             {{ notice.severity }}: {{ notice.message }}<template v-if="notice.detail">
               <br>{{ notice.detail }}</template><template v-if="notice.hint">
@@ -126,3 +138,30 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
     </template>
   </div>
 </template>
+
+<style scoped>
+.output-row {
+  display: grid;
+  grid-template-columns: 76px 22px minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: baseline;
+  padding: 7px 16px;
+}
+
+.output-action {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: rgb(var(--pf-faint));
+  cursor: pointer;
+}
+
+.output-action:hover {
+  background: rgb(var(--pf-line));
+  color: rgb(var(--pf-strong));
+}
+</style>

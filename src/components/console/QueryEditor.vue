@@ -11,6 +11,8 @@ import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
 import { defineExCommand, forwardDeadKeys } from "../../helpers/vimCommands"
+import { splitStatements } from "../../sql/completion/statement"
+import { monacoTheme } from "../../theme/monacoTheme"
 
 self.MonacoEnvironment = {
   // The cell viewer edits JSON, whose language service runs in its own worker
@@ -193,12 +195,37 @@ function showRuns() {
   const animating = shown.length > 0 && (entering || shown.some(({ run }) => isFresh(run)))
   animationTimer = animating ? setTimeout(showRuns, (entering ? enterMs - (now - startedAt) : FRESH_MS) + 50) : null
 }
-const { syntaxColors, vimMode } = useSettingsStore()
+const { syntaxColors, themeColors, vimMode } = useSettingsStore()
 let querySelector: ReturnType<typeof useQuerySelector> | null = null
 let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
 
 const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
+const cursor = ref<{ line: number; column: number } | null>(null)
+const statement = ref<{ index: number; total: number } | null>(null)
+let positionTimer: ReturnType<typeof setTimeout> | null = null
+
+// Splitting the text is linear in its length, so the statement count waits for typing to pause
+function trackPosition() {
+  const position = editor?.getPosition()
+  cursor.value = position ? { line: position.lineNumber, column: position.column } : null
+  if (positionTimer) clearTimeout(positionTimer)
+  positionTimer = setTimeout(countStatements, 150)
+}
+
+function countStatements() {
+  const model = editor?.getModel()
+  const position = editor?.getPosition()
+  if (!model || !position) {
+    statement.value = null
+    return
+  }
+  const offset = model.getOffsetAt(position)
+  const statements = splitStatements(model.getValue(), offset).filter((s) => s.tokens.length > 0)
+  const current = querySelector?.getSegmentAtCursor()
+  const index = statements.findIndex((s) => s.tokens[0].start === current?.start)
+  statement.value = statements.length && index >= 0 ? { index: index + 1, total: statements.length } : null
+}
 let vim: { dispose(): void } | null = null
 let disposeExCommands: (() => void)[] = []
 let disposeDeadKeys: (() => void) | null = null
@@ -209,35 +236,22 @@ class ModeAwareStatusBar extends StatusBar {
     vimModeState.value = ev
   }
 
-  // VimStatusBar's v-show already handles visibility, and monaco-vim's inline `display: block` would break its flex layout
+  // The status line is always shown, and monaco-vim's inline `display: block` would break its flex layout
   toggleVisibility() {}
 }
 
+let appliedTheme = ""
+let themeVersion = 0
+
+// Redefining the active theme in place leaves rendered tokens on stale colors, so each change gets a new name
 function applyTheme() {
-  const colors = syntaxColors.value
-  monaco.editor.defineTheme("puffin-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "keyword.sql", foreground: colors.keyword.replace("#", "") },
-      { token: "operator.sql", foreground: colors.keyword.replace("#", "") },
-      { token: "predefined.sql", foreground: colors.function.replace("#", "") },
-      { token: "string.sql", foreground: colors.string.replace("#", "") },
-      { token: "number.sql", foreground: colors.number.replace("#", "") },
-      {
-        token: "comment.sql",
-        foreground: colors.comment.replace("#", ""),
-        fontStyle: "italic",
-      },
-      { token: "type.sql", foreground: colors.type.replace("#", "") },
-      { token: "delimiter.sql", foreground: colors.punct.replace("#", "") },
-      { token: "identifier.sql", foreground: colors.ident.replace("#", "") },
-    ],
-    colors: {
-      "editor.background": "#0d1117",
-    },
-  })
-  monaco.editor.setTheme("puffin-dark")
+  const data = monacoTheme(themeColors.value, syntaxColors.value)
+  const key = JSON.stringify(data)
+  if (key === appliedTheme) return
+  appliedTheme = key
+  const name = `puffin-${++themeVersion}`
+  monaco.editor.defineTheme(name, data)
+  monaco.editor.setTheme(name)
 }
 
 function setVimMode(enabled: boolean) {
@@ -252,7 +266,15 @@ onMounted(() => {
   editor = monaco.editor.create(editorContainer.value, {
     model: null,
     automaticLayout: true,
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 21,
+    padding: { top: 12, bottom: 12 },
+    minimap: { enabled: false },
+    lineNumbersMinChars: 3,
+    renderLineHighlight: "line",
+    overviewRulerLanes: 0,
+    hideCursorInOverviewRuler: true,
+    scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
     // Only schema-aware suggestions; words from the buffer are mostly noise in SQL
     wordBasedSuggestions: "off",
     quickSuggestions: { other: true, comments: false, strings: false },
@@ -275,6 +297,11 @@ onMounted(() => {
   showRuns()
 
   schemaCompletion = useSchemaCompletion(editor, toRef(props, "schema"))
+
+  editor.onDidChangeCursorPosition(trackPosition)
+  editor.onDidChangeModel(trackPosition)
+  editor.onDidChangeModelContent(trackPosition)
+  trackPosition()
 
   editor.onDidChangeModelContent(() => {
     if (!syncing && currentId && editor) emit("update:modelValue", currentId, editor.getValue())
@@ -305,7 +332,7 @@ onMounted(() => {
 })
 
 // Re-apply theme whenever user changes syntax colors
-watch(syntaxColors, () => applyTheme(), { deep: true })
+watch([syntaxColors, themeColors], applyTheme)
 
 watch(vimMode, setVimMode)
 
@@ -343,21 +370,27 @@ onBeforeUnmount(() => {
   models.clear()
   runMarkers.clear()
   if (animationTimer) clearTimeout(animationTimer)
+  if (positionTimer) clearTimeout(positionTimer)
 })
 </script>
 
 <template>
-  <div class="w-full flex flex-col" :style="{ height: height + 'px' }" bg="[#0d1117]">
-    <div ref="editorContainer" class="w-full flex-1 min-h-0"></div>
-
-    <VimStatusBar v-show="vimMode" ref="vimStatusBar" :mode="vimModeState" />
+  <div class="w-full flex flex-col bg-pf-bg" :style="{ height: height + 'px' }">
+    <div relative flex-1 min-h-0>
+      <div ref="editorContainer" class="absolute inset-0"></div>
+      <div absolute right-4 top-3 z-1 pointer-events-none>
+        <slot name="overlay" />
+      </div>
+    </div>
+    <slot name="divider" />
+    <VimStatusBar ref="vimStatusBar" :vim="vimMode" :mode="vimModeState" :statement="statement" :cursor="cursor" />
   </div>
 </template>
 
 <style>
 /* Active query background highlight */
 .active-query-highlight {
-  background-color: rgba(30, 80, 60, 0.15);
+  background-color: rgb(var(--pf-accent-bright) / 0.045);
 }
 
 /*
@@ -381,9 +414,9 @@ onBeforeUnmount(() => {
   mask: var(--un-icon) no-repeat center / 100% 100%;
   background-color: currentColor;
 }
-.cgmr.query-run--pending { color: #9ca3af; }
+.cgmr.query-run--pending { color: rgb(var(--pf-muted)); }
 .cgmr.query-run--running { color: #60a5fa; }
-.cgmr.query-run--succeeded { color: #10b981; }
+.cgmr.query-run--succeeded { color: rgb(var(--pf-accent-bright)); }
 .cgmr.query-run--failed { color: #f87171; }
 .cgmr.query-run--cancelled { color: #fbbf24; }
 .cgmr.query-run--skipped { color: #eab308; }
@@ -452,7 +485,7 @@ onBeforeUnmount(() => {
 
 /* Left gutter bar indicator */
 .active-query-gutter {
-  background-color: #10b981;
+  background-color: rgb(var(--pf-accent-bright));
   width: 2px !important;
   margin-left: 3px;
 }

@@ -8,6 +8,6 @@ defineProps<{
 </script>
 
 <template>
-  <span text-sm text-red-400>{{ capitalize(error.detail) }}</span>
-  <span v-if="error.hint" text-xs text-red-500 opacity-70 mt-1>{{ error.hint }}</span>
+  <span class="text-[12.5px]" text-red-400 whitespace-pre-wrap>{{ capitalize(error.detail) }}</span>
+  <span class="text-[11.5px]" v-if="error.hint" text-pf-muted mt-1 whitespace-pre-wrap>Hint: {{ error.hint }}</span>
 </template>

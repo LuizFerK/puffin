@@ -41,6 +41,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :entries="resultEntries"
     :selected="selectedResult"
     :read-only-reason="resultReadOnly"
+    :in-transaction="tab.transaction.value !== 'idle'"
     @copy-cell="copyCell"
     @update:view="(view) => { tab.resultView.value = view }"
     @clear-output="output.clear()"
@@ -49,9 +50,9 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     @pin-result="(id, pinned) => setResultPinned(tab, id, pinned)"
     @close-result="(id) => $emit('close-result', id)"
   />
-  <div
+  <div class="text-[11.5px]"
     v-if="copyTooltip"
-    fixed z-60 px-2 py-1 rounded bg-gray-800 text-emerald-400 text-xs font-medium
+    fixed z-60 px-2 py-1 rounded-md border border-solid border-pf-edge bg-pf-raised text-emerald-400 font-medium
     pointer-events-none shadow-lg
     :style="{ left: `${copyTooltip.x}px`, top: `${copyTooltip.y}px`, transform: 'translate(-50%, -100%)' }"
   >

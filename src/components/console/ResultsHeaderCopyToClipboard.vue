@@ -75,21 +75,15 @@ function open() {
 
 <template>
   <!-- Copy button -->
-  <button
-    flex
-    items-center
-    gap-1.5
-    text-gray-500
-    hover:text-gray-300
-    transition-colors
-    duration-200
-    cursor-pointer
-    outline-none
-    bg-transparent
-    border-none
+  <button class="h-[26px]"
+    type="button" title="Copy the rows to the clipboard" aria-haspopup="dialog"
+    flex shrink-0 items-center gap-1.5 px-2 rounded-md border border-solid border-pf-edge bg-transparent text-pf-soft
+    hover:bg-pf-hover hover:text-pf-strong transition-colors cursor-pointer outline-none
     @click="open"
   >
-    <div i-lucide-copy text-xs></div>
+    <span class="text-[13px]" i-lucide-copy />
+    Copy
+    <span class="text-[11px]" i-lucide-chevron-down />
   </button>
 
   <!-- Copy Modal -->
@@ -116,8 +110,8 @@ function open() {
             duration-200
             :class="
               copyFormat === 'pretty'
-                ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
-                : 'bg-transparent border-gray-800 text-gray-500 hover:text-gray-300 hover:border-gray-700'
+                ? 'bg-emerald-400/10 border-emerald-400/40 text-emerald-400'
+                : 'bg-transparent border-pf-edge text-pf-muted hover:text-pf-text hover:border-pf-edge-strong'
             "
             @click="copyFormat = 'pretty'"
           >
@@ -136,8 +130,8 @@ function open() {
             duration-200
             :class="
               copyFormat === 'csv'
-                ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
-                : 'bg-transparent border-gray-800 text-gray-500 hover:text-gray-300 hover:border-gray-700'
+                ? 'bg-emerald-400/10 border-emerald-400/40 text-emerald-400'
+                : 'bg-transparent border-pf-edge text-pf-muted hover:text-pf-text hover:border-pf-edge-strong'
             "
             @click="copyFormat = 'csv'"
           >

@@ -12,6 +12,9 @@ import { RESULT_EDITS_KEY } from "../../composables/useResultEdits"
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu.vue"
 import ResultsCellEditor from "./ResultsCellEditor.vue"
 import ResultsCellViewer from "./ResultsCellViewer.vue"
+import { useSettingsStore } from "../../stores/settingsStore"
+
+const { syntaxColors } = useSettingsStore()
 
 const props = defineProps<{
   columnMeta: ResultColumn[]
@@ -46,10 +49,25 @@ function displayedValue(row: number, col: number): CellValue {
   return isModified(row, col) ? pendingByRow.value.get(row)!.get(col)! : props.rows[row][col]
 }
 
+const INTEGER_TYPES = new Set(["int2", "int4", "int8", "oid", "smallint", "integer", "bigint"])
+const DECIMAL_TYPES = new Set(["numeric", "decimal", "float4", "float8", "real", "double precision", "money"])
+const TEMPORAL_TYPES = new Set(["timestamptz", "timestamp", "date", "time", "timetz", "interval"])
+
+// Decimals line up on the right; integers keep the number color of the editor
+const alignRight = (col: number) => DECIMAL_TYPES.has(props.columnMeta[col]?.type_name)
+
+function valueClass(col: number) {
+  const type = props.columnMeta[col]?.type_name
+  if (INTEGER_TYPES.has(type)) return "number-cell"
+  if (TEMPORAL_TYPES.has(type)) return "text-pf-soft"
+  return "text-pf-strong"
+}
+
 function cellClass(row: number, col: number) {
   const isNull = displayedValue(row, col) === null
-  if (!isModified(row, col)) return isNull ? "text-gray-600 italic" : "text-gray-300"
-  return isNull ? "bg-amber-500/10 text-amber-300/60 italic" : "bg-amber-500/10 text-amber-300"
+  const align = alignRight(col) ? "text-right" : ""
+  if (!isModified(row, col)) return [align, isNull ? "text-pf-dim" : valueClass(col)]
+  return [align, "edited-cell", isNull ? "text-amber-300/60" : "text-amber-200"]
 }
 
 function initialEditorText(row: number, col: number) {
@@ -142,27 +160,19 @@ function setViewerNull() {
 </script>
 
 <template>
-  <div flex-1 overflow-auto>
-    <table text-left text-xs font-mono border-collapse>
+  <div flex-1 min-h-0 overflow-auto bg-pf-bg>
+    <!-- Separate borders: WebKitGTK, the Linux webview, drops sticky headers on collapsed-border tables -->
+    <table class="text-[12px] border-separate border-spacing-0" w-full text-left>
       <thead>
-        <tr
-          text-gray-500
-          border-b
-          border-b-gray="800/60"
-          border-r
-          border-r-gray="800/40"
-        >
-          <th font-medium uppercase py-3 px-4 w-12>#</th>
+        <tr>
+          <th class="head-cell" w-11 px-2.5 text-right text-pf-dim font-medium>#</th>
           <th
-            v-for="col in columnMeta"
+            v-for="(col, j) in columnMeta"
             :key="col.name"
-            font-medium
-            py-3
-            px-4
-            border-l
-            border-gray="800/10"
+            class="head-cell" px-3 border-l border-solid border-l-pf-hover font-semibold text-pf-strong whitespace-nowrap
+            :class="alignRight(j) ? 'text-right' : ''"
           >
-            {{ col.name }}
+            {{ col.name }} <span text-pf-faint font-normal>{{ col.type_name }}</span>
           </th>
         </tr>
       </thead>
@@ -171,21 +181,17 @@ function setViewerNull() {
           v-for="(row, i) in rows"
           :key="i"
           v-memo="[row, editingCol(i), pendingByRow.get(i)]"
-          border-b
-          border-r
-          border-gray="800/40"
-          hover:bg-gray="800/20"
-          transition-colors
+          class="body-row" hover:bg-pf-hover
+          :class="i % 2 ? 'zebra-row' : ''"
         >
-          <td py-2.5 px-4 text-gray-500>{{ i + 1 }}</td>
+          <td py-1.5 px-2.5 text-right text-pf-dim>{{ i + 1 }}</td>
           <template v-for="(_, j) in row" :key="j">
             <td
               v-if="editingCol(i) === j"
               p-0
               min-w-40
               max-w-xs
-              border-l
-              border-gray="800/10"
+              border-l border-solid border-l-pf-hover
             >
               <ResultsCellEditor
                 :initial-text="initialEditorText(i, j)"
@@ -196,11 +202,10 @@ function setViewerNull() {
             </td>
             <td
               v-else
-              py-2.5
-              px-4
-              border-l
-              border-gray="800/10"
-              hover:bg-gray="800/20"
+              py-1.5
+              px-3
+              border-l border-solid border-l-pf-hover
+              whitespace-nowrap
               :class="cellClass(i, j)"
               @click="onCellClick($event, i, j)"
               @contextmenu.prevent="openMenu($event, i, j)"
@@ -237,3 +242,36 @@ function setViewerNull() {
     />
   </div>
 </template>
+
+<style scoped>
+/* Sticks to the top while the rows scroll; the line is a shadow so it stays with the cell */
+.head-cell {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  background: rgb(var(--pf-bg));
+  box-shadow: inset 0 -1px 0 rgb(var(--pf-line));
+}
+
+/* Alternate rows sit barely above the background, so the table reads as dark as its header */
+/* Integers take the syntax theme's number color, so they read on any background */
+.number-cell {
+  color: v-bind("syntaxColors.number");
+}
+
+.zebra-row {
+  background: color-mix(in srgb, rgb(var(--pf-alt)) 43%, rgb(var(--pf-bg)));
+}
+
+/* Row lines go on the cells, as rows draw no borders with separate borders */
+.body-row > td {
+  border-bottom: 1px solid rgb(var(--pf-raised));
+}
+
+.edited-cell {
+  background: rgba(251, 191, 36, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.55);
+}
+</style>
