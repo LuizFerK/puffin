@@ -246,6 +246,9 @@ const saveTargetOptions = computed(() => [
   ...savedQueries.value.map((query) => ({ value: query.id, label: query.name, group: "Overwrite a saved query:" })),
 ])
 const overwritten = computed(() => savedQueries.value.find((query) => query.id === saveTarget.value))
+// A new name for a picked entry more likely means a new query than a rename, so saving it adds one
+// unless Overwrite is chosen explicitly
+const savesAsNew = computed(() => !overwritten.value || saveName.value.trim() !== overwritten.value.name)
 
 async function openSaveModal(tab: ConsoleTab) {
   collectionError.value = ""
@@ -262,7 +265,7 @@ function selectSaveTarget(value: string | number) {
   if (overwritten.value) saveName.value = overwritten.value.name
 }
 
-async function saveToCollection(asNew = false) {
+async function saveToCollection(asNew = savesAsNew.value) {
   const tab = tabToSave.value
   const name = saveName.value.trim()
   if (!tab || !name) return
@@ -555,16 +558,26 @@ function connectionName(tab: ConsoleTab) {
             @keyup.enter="saveToCollection()"
           />
         </label>
-        <p v-if="overwritten" text-xs text-gray-500>
+        <p v-if="overwritten && !savesAsNew" text-xs text-gray-500>
           Replaces the saved SQL, connection and database of
           <span font-semibold text-gray-300>{{ overwritten.name }}</span>.
+        </p>
+        <p v-else-if="overwritten" text-xs text-gray-500>
+          The name changed, so Save adds a new query. Overwrite renames
+          <span font-semibold text-gray-300>{{ overwritten.name }}</span> and replaces its SQL, connection and database.
         </p>
       </div>
       <p v-if="collectionError" text-red-400 text-sm mt-2>{{ collectionError }}</p>
       <template #footer>
         <Button variant="secondary" @click="tabToSave = null">Cancel</Button>
-        <Button v-if="overwritten" variant="secondary" @click="saveToCollection(true)">Save as New</Button>
-        <Button variant="primary" @click="saveToCollection()">{{ overwritten ? "Overwrite" : "Save" }}</Button>
+        <template v-if="overwritten && !savesAsNew">
+          <Button variant="secondary" @click="saveToCollection(true)">Save as New</Button>
+          <Button variant="primary" @click="saveToCollection(false)">Overwrite</Button>
+        </template>
+        <template v-else>
+          <Button v-if="overwritten" variant="danger" @click="saveToCollection(false)">Overwrite</Button>
+          <Button variant="primary" @click="saveToCollection(true)">Save</Button>
+        </template>
       </template>
     </Modal>
   </div>
