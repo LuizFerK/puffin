@@ -26,7 +26,7 @@ defineExpose({ focus: () => input.value?.focus() })
 </script>
 
 <template>
-  <label flex flex-col gap="[6px]" min-w-0 text-pf-soft text="[11.5px]">
+  <label flex flex-col gap="[6px]" min-w-0 text-pf-soft text="compact">
     <slot name="label">{{ label }}</slot>
     <input
       ref="input"
@@ -40,16 +40,15 @@ defineExpose({ focus: () => input.value?.focus() })
       h="[34px]"
       px="[10px]"
       border
-      border-solid
       border-pf-edge
       rounded="[7px]"
       bg-pf-bg
       text-pf-strong
-      text="[12.5px]"
+      text="body"
       placeholder:text-pf-dim
       outline-none
       transition-colors
-      :class="[tone === 'danger' ? 'focus:border-red-500/50' : 'focus:border-emerald-500', { 'font-mono': mono }]"
+      :class="[tone === 'danger' ? 'focus:border-danger-500/50' : 'focus:border-pf-accent', { 'font-mono': mono }]"
     />
   </label>
 </template>

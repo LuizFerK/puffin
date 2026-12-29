@@ -5,7 +5,7 @@ const model = defineModel<boolean>({ required: true })
 <template>
   <label flex items-center gap-3 cursor-pointer select-none group>
     <input type="checkbox" v-model="model" class="checkbox" />
-    <span text-sm text-gray-400 group-hover:text-gray-300 transition-colors>
+    <span text-sm text-pf-muted group-hover:text-pf-text transition-colors>
       <slot />
     </span>
   </label>

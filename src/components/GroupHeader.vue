@@ -14,10 +14,10 @@ withDefaults(
 <template>
   <div flex items-center gap="[10px]">
     <span text-pf-soft font-semibold truncate>{{ name }}</span>
-    <span v-if="countStyle === 'pill'" shrink-0 px="[6px]" rounded="[8px]" bg-pf-hover text-pf-muted text="[10.5px]">{{
+    <span v-if="countStyle === 'pill'" shrink-0 px="[6px]" rounded="[8px]" bg-pf-hover text-pf-muted text="caption">{{
       count
     }}</span>
-    <span v-else shrink-0 text-pf-faint text="[11px]">{{ count }}</span>
+    <span v-else shrink-0 text-pf-faint text="small">{{ count }}</span>
     <div flex-1 h-px bg-pf-line></div>
   </div>
 </template>

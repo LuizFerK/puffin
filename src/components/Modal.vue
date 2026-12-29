@@ -22,9 +22,9 @@ const emit = defineEmits<{
         <!-- Panel -->
         <div
           relative
-          bg-gray-900
+          bg-pf-raised
           border
-          border-gray-800
+          border-pf-line
           rounded-xl
           shadow-2xl
           w-full
@@ -34,9 +34,9 @@ const emit = defineEmits<{
           @click.stop
         >
           <!-- Header -->
-          <div v-if="title" px-6 py-4 border-b border-gray-800 flex items-center justify-between>
-            <h3 text-base font-semibold text-gray-200>{{ title }}</h3>
-            <Button icon="i-lucide-x" variant="secondary" @click="emit('close')" px-2="!" />
+          <div v-if="title" px-6 py-4 border-b border-pf-line flex items-center justify-between>
+            <h3 text-base font-semibold text-pf-strong>{{ title }}</h3>
+            <Button variant="ghost" size="28" icon="i-lucide-x" aria-label="Close" @click="emit('close')" />
           </div>
 
           <!-- Body -->
@@ -45,7 +45,7 @@ const emit = defineEmits<{
           </div>
 
           <!-- Footer -->
-          <div v-if="$slots.footer" px-6 py-4 border-t border-gray-800 flex justify-end gap-3>
+          <div v-if="$slots.footer" px-6 py-4 border-t border-pf-line flex justify-end gap-3 text-sm font-medium>
             <slot name="footer" />
           </div>
         </div>

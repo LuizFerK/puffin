@@ -50,12 +50,12 @@ const focusableId = computed(() =>
 function itemClass(active: boolean) {
   if (md.value) {
     return active
-      ? "relative z-1 h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-solid border-pf-line bg-pf-surface text-pf-strong font-medium"
-      : "h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-solid border-transparent text-pf-muted hover:text-pf-text hover:bg-pf-hover/60"
+      ? "relative z-1 h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-pf-line bg-pf-surface text-pf-strong font-medium"
+      : "h-[34px] px-3 gap-2 rounded-t-lg border border-b-0 border-transparent text-pf-muted hover:text-pf-text hover:bg-pf-hover/60"
   }
   return active
-    ? "h-8 px-3 gap-[7px] border-b-2 border-solid border-emerald-400 text-pf-strong font-medium"
-    : "h-8 px-3 gap-[7px] border-b-2 border-solid border-transparent text-pf-muted hover:text-pf-text"
+    ? "h-8 px-3 gap-[7px] border-b-2 border-pf-accent-bright text-pf-strong font-medium"
+    : "h-8 px-3 gap-[7px] border-b-2 border-transparent text-pf-muted hover:text-pf-text"
 }
 
 function close(item: T) {
@@ -132,7 +132,7 @@ function onKeydown(e: KeyboardEvent, index: number) {
           :disabled="item.closeDisabled"
           @click="close(item)"
         >
-          <span i-lucide-x block :class="md ? 'text-[13px]' : 'text-[11px]'" />
+          <span i-lucide-x block :class="md ? 'text-medium' : 'text-small'" />
         </button>
       </div>
     </div>

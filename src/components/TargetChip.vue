@@ -16,7 +16,7 @@ const { connections, colorOf } = useConnectionStore()
 
 // Entries keep the label they were saved with, so a renamed or deleted connection shows as saved, without a color
 const conn = computed(() => connectionByLabel(connections.value, props.connectionName))
-const color = computed(() => (conn.value ? colorOf(conn.value) : "rgb(var(--pf-dim))"))
+const color = computed(() => colorOf(conn.value))
 const name = computed(() => (conn.value ? shortName(connections.value, conn.value) : props.connectionName))
 const label = computed(() => (props.database ? `${name.value} / ${props.database}` : name.value))
 </script>

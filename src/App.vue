@@ -111,7 +111,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div flex h-screen bg-gray-950 overflow-hidden>
+  <div flex h-screen bg-pf-chrome overflow-hidden>
     <aside
       :style="{ marginLeft: navbarVisible ? '0' : '-16rem' }"
       transition-all
@@ -132,9 +132,9 @@ onUnmounted(() => {
         gap-2
         px-4
         py-2
-        bg-red-950
+        bg-danger-950
         text-sm
-        text-red-300
+        text-danger-300
       >
         <span>
           Could not save console drafts.
@@ -145,33 +145,49 @@ onUnmounted(() => {
           }}
           {{ saveError }}
         </span>
-        <Button variant="danger" @click="flushWorkspace">Retry</Button>
+        <Button variant="solid" danger @click="flushWorkspace">Retry</Button>
       </div>
       <div flex-1 min-h-0 overflow-hidden>
-        <RouterView />
+        <!-- The console stays alive across pages so its editors, undo history and results survive -->
+        <RouterView v-slot="{ Component }">
+          <KeepAlive include="QueryConsole">
+            <component :is="Component" />
+          </KeepAlive>
+        </RouterView>
       </div>
     </div>
 
     <Modal :open="confirmRollback" title="Quit with open transactions?" @close="confirmRollback = false">
-      <p text-sm text-gray-400>
+      <p text-sm text-pf-muted>
         Some console tabs have an open transaction. Quitting Puffin rolls back their uncommitted changes.
       </p>
       <template #footer>
-        <Button variant="secondary" @click="confirmRollback = false">Cancel</Button>
-        <Button variant="danger" @click="rollBackAndQuit">Roll Back and Quit</Button>
+        <Button variant="ghost" @click="confirmRollback = false">Cancel</Button>
+        <Button variant="solid" danger @click="rollBackAndQuit">Roll Back and Quit</Button>
       </template>
     </Modal>
   </div>
 </template>
 
 <style>
+/* Fixed status colors (Tailwind's amber, red and blue), as RGB channels for uno.config.ts and scoped CSS */
+:root {
+  --pf-warn-200: 253 230 138;
+  --pf-warn-300: 252 211 77;
+  --pf-warn-400: 251 191 36;
+  --pf-warn-500: 245 158 11;
+  --pf-danger-300: 252 165 165;
+  --pf-danger-400: 248 113 113;
+  --pf-danger-500: 239 68 68;
+  --pf-danger-950: 69 10 10;
+  --pf-info-300: 147 197 253;
+  --pf-info-400: 96 165 250;
+}
+
 body {
   margin: 0;
-  font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
-}
-button {
-  border: none;
-  background: none;
+  font-family: theme("fontFamily.sans");
+  font-size: theme("fontSize.body");
 }
 
 /* Scrollbars match the editor's: a thin thumb on no track and no arrows */

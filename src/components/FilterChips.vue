@@ -22,9 +22,8 @@ const model = defineModel<string | null>({ required: true })
       h="[26px]"
       px="[9px]"
       rounded="[13px]"
-      text="[11.5px]"
+      text="compact"
       border
-      border-solid
       cursor-pointer
       transition-colors
       :class="

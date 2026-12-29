@@ -28,16 +28,15 @@ const model = defineModel<string>({ required: true })
       pr="[10px]"
       rounded="[7px]"
       border
-      border-solid
       border-pf-edge
       :class="tone === 'surface' ? 'bg-pf-surface' : 'bg-pf-bg'"
       appearance-none
-      text="[12.5px]"
+      text="body"
       text-pf-strong
       placeholder:text-pf-faint
       outline-none
       transition-colors
-      focus:border-emerald-500
+      focus:border-pf-accent
     />
   </label>
 </template>

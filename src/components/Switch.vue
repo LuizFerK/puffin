@@ -19,7 +19,6 @@ const model = defineModel<boolean>({ required: true })
 .switch {
   width: 36px;
   height: 20px;
-  border: none;
   border-radius: 10px;
   background: rgb(var(--pf-edge));
   cursor: pointer;
