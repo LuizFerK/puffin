@@ -93,6 +93,8 @@
           nativeBuildInputs = with pkgs; [
             rustc
             cargo
+            clippy
+            rustfmt
             cargo-tauri
             pkg-config
             gobject-introspection
