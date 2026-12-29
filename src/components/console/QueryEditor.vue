@@ -10,7 +10,7 @@ import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
-import { defineExCommand, forwardDeadKeys } from "../../helpers/vimCommands"
+import { defineExCommand, forwardDeadKeys, type ExRange } from "../../helpers/vimCommands"
 import { monacoTheme } from "../../theme/monacoTheme"
 
 self.MonacoEnvironment = {
@@ -29,8 +29,14 @@ monaco.languages.setLanguageConfiguration("sql", sqlConf)
 export interface ConsoleExCommand {
   name: string
   prefix: string
-  // Returns a message for the vim status bar, if any
-  run: (tabId: string, args: string) => string | undefined
+  // Other full names it answers to; each must be typed out whole
+  aliases?: string[]
+  // The arguments it takes, as `:help` shows them
+  args?: string
+  description: string
+  // `statements` gives the ones the command covers: those in its line range, as `:'<,'>` gives after a visual
+  // selection, else the one under the cursor. Returns a message for the vim status bar, if any.
+  run: (tabId: string, args: string, statements: () => string[]) => string | undefined
 }
 
 const props = defineProps<{
@@ -331,8 +337,12 @@ onMounted(() => {
 
   disposeDeadKeys = forwardDeadKeys(editor, () => vim)
 
-  disposeExCommands = props.exCommands.map(({ name, prefix, run }) =>
-    defineExCommand(editor!, name, prefix, (args) => (currentId ? run(currentId, args) : undefined)),
+  disposeExCommands = props.exCommands.flatMap(({ name, prefix, aliases = [], run }) =>
+    [{ name, prefix }, ...aliases.map((alias) => ({ name: alias, prefix: alias }))].map((command) =>
+      defineExCommand(editor!, command.name, command.prefix, (args, range) =>
+        currentId ? run(currentId, args, () => getQueriesToRun(range ?? undefined)) : undefined,
+      ),
+    ),
   )
   setVimMode(vimMode.value)
 })
@@ -342,8 +352,8 @@ watch([syntaxColors, themeColors], applyTheme)
 
 watch(vimMode, setVimMode)
 
-function getQueriesToRun(): string[] {
-  return querySelector?.getSegmentsToRun().map((segment) => segment.text) ?? []
+function getQueriesToRun(lines?: ExRange): string[] {
+  return querySelector?.getSegmentsToRun(lines).map((segment) => segment.text) ?? []
 }
 
 // Adds `text` after a blank line, which makes it a statement of its own, and puts the cursor on it
@@ -359,7 +369,7 @@ function appendText(text: string) {
   editor.focus()
 }
 
-defineExpose({ getQueriesToRun, appendText })
+defineExpose({ getQueriesToRun, appendText, focus: () => editor?.focus() })
 
 // The kept-alive console leaves the document while another page shows, and Monaco measured it as empty then
 onActivated(() => editor?.layout())

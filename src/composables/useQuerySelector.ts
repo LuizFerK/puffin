@@ -106,11 +106,16 @@ export function useQuerySelector(
 
   /**
    * The statements a run covers, top to bottom: every statement the selection touches, or the one under the
-   * cursor when nothing is selected.
+   * cursor when nothing is selected. `lines`, counted from 1, stands in for the selection, as vim's ex range
+   * does after leaving visual mode.
    */
-  function getSegmentsToRun(): QuerySegment[] {
+  function getSegmentsToRun(lines?: { start: number; end: number }): QuerySegment[] {
     const model = editor.getModel()
-    const selection = editor.getSelection()
+    const lastLine = model && lines ? Math.min(lines.end, model.getLineCount()) : 0
+    const selection =
+      model && lines
+        ? new monaco.Range(Math.min(lines.start, lastLine), 1, lastLine, model.getLineMaxColumn(lastLine))
+        : editor.getSelection()
     if (!model || !selection || selection.isEmpty()) {
       const segment = getSegmentAtCursor()
       return segment ? [segment] : []
