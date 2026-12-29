@@ -8,6 +8,7 @@ import {
   deriveTokens,
   isLightTheme,
   mix,
+  popoverShadow,
   themeCssVars,
   themeTokens,
 } from "../../src/theme/appThemes"
@@ -88,6 +89,13 @@ describe("themeCssVars", () => {
 
   it("writes space separated channels so utilities can add opacity", () => {
     expect(themeCssVars(puffin)["--pf-bg"]).toBe("5 9 20")
+  })
+})
+
+describe("popoverShadow", () => {
+  it("keeps the dark shadow on dark themes and softens it on light ones", () => {
+    expect(popoverShadow(puffin)).toBe("0 12px 32px rgba(0, 0, 0, 0.5)")
+    expect(popoverShadow(themeTokens("solarized-light", null))).toBe("0 12px 32px rgba(0, 0, 0, 0.14)")
   })
 })
 

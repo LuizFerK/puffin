@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from "vue"
+import { ref, watch } from "vue"
+import Popover from "./Popover.vue"
 
 const props = defineProps<{
   modelValue: string
@@ -21,9 +22,9 @@ watch(
 
 // Preset palette
 const presets = [
-  "#ef4444",
+  "rgb(var(--pf-danger-500))",
   "#f97316",
-  "#f59e0b",
+  "rgb(var(--pf-warn-500))",
   "#eab308",
   "#84cc16",
   "#22c55e",
@@ -41,9 +42,9 @@ const presets = [
   "#f43f5e",
   "#fb7185",
   "#fda4af",
-  "#fbbf24",
+  "rgb(var(--pf-warn-400))",
   "#34d399",
-  "#60a5fa",
+  "rgb(var(--pf-info-400))",
   "#9ca3af",
   "#6ee7b7",
   "#ffa348",
@@ -72,15 +73,6 @@ function handleNativeInput(e: Event) {
 function togglePicker() {
   isOpen.value = !isOpen.value
 }
-
-function onClickOutside(e: MouseEvent) {
-  if (pickerRef.value && !pickerRef.value.contains(e.target as Node)) {
-    isOpen.value = false
-  }
-}
-
-onMounted(() => document.addEventListener("mousedown", onClickOutside))
-onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 </script>
 
 <template>
@@ -97,50 +89,56 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
       <div class="picker-swatch-inner" :class="{ 'picker-swatch-inner--open': isOpen }"></div>
     </button>
 
-    <!-- Popup -->
-    <Transition name="picker-pop">
-      <div v-if="isOpen" class="picker-popup">
-        <!-- Preset grid -->
-        <div class="picker-presets">
-          <button
-            type="button"
-            v-for="color in presets"
-            :key="color"
-            class="picker-preset"
-            :class="{ 'picker-preset--active': color === modelValue }"
-            :style="{ backgroundColor: color }"
-            @click="selectPreset(color)"
-          >
-            <div
-              v-if="color === modelValue"
-              i-lucide-check
-              text-white
-              text-xs
-              style="filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6))"
-            ></div>
-          </button>
-        </div>
-
-        <!-- Divider -->
-        <div h-px bg-pf-line my-2></div>
-
-        <!-- Custom color row -->
-        <div flex items-center gap-2>
-          <!-- Native picker (hidden behind swatch) -->
-          <label class="picker-custom-swatch" :style="{ backgroundColor: modelValue }">
-            <input type="color" :value="modelValue" @input="handleNativeInput" class="picker-native" />
-          </label>
-          <input
-            v-model="hexInput"
-            @change="handleHexInput"
-            @keyup.enter="handleHexInput"
-            class="picker-hex-input"
-            maxlength="7"
-            spellcheck="false"
-          />
-        </div>
+    <!-- The native color dialog blurs the window, so blurring mustn't close the popup under it -->
+    <Popover
+      :open="isOpen"
+      :anchor="pickerRef"
+      :offset="6"
+      panel
+      :inside="[pickerRef]"
+      :dismiss-on-blur="false"
+      @close="isOpen = false"
+    >
+      <!-- Preset grid -->
+      <div class="picker-presets">
+        <button
+          type="button"
+          v-for="color in presets"
+          :key="color"
+          class="picker-preset"
+          :class="{ 'picker-preset--active': color === modelValue }"
+          :style="{ backgroundColor: color }"
+          @click="selectPreset(color)"
+        >
+          <div
+            v-if="color === modelValue"
+            i-lucide-check
+            text-white
+            text-xs
+            style="filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6))"
+          ></div>
+        </button>
       </div>
-    </Transition>
+
+      <!-- Divider -->
+      <div h-px bg-pf-line my-2></div>
+
+      <!-- Custom color row -->
+      <div flex items-center gap-2>
+        <!-- Native picker (hidden behind swatch) -->
+        <label class="picker-custom-swatch" :style="{ backgroundColor: modelValue }">
+          <input type="color" :value="modelValue" @input="handleNativeInput" class="picker-native" />
+        </label>
+        <input
+          v-model="hexInput"
+          @change="handleHexInput"
+          @keyup.enter="handleHexInput"
+          class="picker-hex-input"
+          maxlength="7"
+          spellcheck="false"
+        />
+      </div>
+    </Popover>
   </div>
 </template>
 
@@ -173,20 +171,6 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 .picker-swatch:focus-visible {
   outline: 2px solid rgb(var(--pf-accent-bright) / 0.6);
   outline-offset: 2px;
-}
-
-.picker-popup {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  background: rgb(var(--pf-raised));
-  border: 1px solid rgb(var(--pf-edge));
-  border-radius: 10px;
-  padding: 12px;
-  z-index: 50;
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgb(var(--pf-overlay) / 0.03);
 }
 
 .picker-presets {
@@ -249,7 +233,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
   border-radius: 6px;
   color: rgb(var(--pf-strong));
   font-family: inherit;
-  font-size: 12px;
+  font-size: theme("fontSize.ui");
   padding: 6px 10px;
   outline: none;
   transition: border-color 0.15s ease;
@@ -258,18 +242,5 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
 
 .picker-hex-input:focus {
   border-color: rgb(var(--pf-accent-bright) / 0.5);
-}
-
-/* Transition */
-.picker-pop-enter-active,
-.picker-pop-leave-active {
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
-}
-.picker-pop-enter-from,
-.picker-pop-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 </style>

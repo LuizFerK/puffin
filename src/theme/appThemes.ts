@@ -94,6 +94,11 @@ export function isLightTheme(colors: Pick<ThemeColors, "bg">): boolean {
   return luminance(colors.bg) > 0.4
 }
 
+// Popovers float on a softer shadow on light themes, where the dark one reads as a smudge
+export function popoverShadow(colors: Pick<ThemeColors, "bg">): string {
+  return `0 12px 32px rgba(0, 0, 0, ${isLightTheme(colors) ? 0.14 : 0.5})`
+}
+
 export function deriveTokens(colors: ThemeColors, overrides: Partial<ThemeTokens> = {}): ThemeTokens {
   const light = isLightTheme(colors)
   // Lighter accents read on dark backgrounds, darker ones on light backgrounds
