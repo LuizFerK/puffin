@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue"
 import SettingsSection from "./SettingsSection.vue"
-import ResetButton from "./ResetButton.vue"
+import Button from "../Button.vue"
 import ThemeCard from "./ThemeCard.vue"
 import ThemePreview from "./ThemePreview.vue"
 import ColorField from "./ColorField.vue"
@@ -22,7 +22,15 @@ const isCustom = computed(() => appTheme.value === CUSTOM_THEME_ID)
     description="Colors for the whole app. Pick one to apply it right away, or build your own with Custom."
   >
     <template #actions>
-      <ResetButton v-if="!isAppearanceDefault" @click="selectAppTheme(PUFFIN_THEME_ID)" />
+      <Button
+        v-if="!isAppearanceDefault"
+        class="text-compact"
+        variant="secondary"
+        size="26"
+        icon="i-lucide-rotate-ccw"
+        @click="selectAppTheme(PUFFIN_THEME_ID)"
+        >Reset</Button
+      >
     </template>
 
     <div
@@ -44,7 +52,7 @@ const isCustom = computed(() => appTheme.value === CUSTOM_THEME_ID)
       </ThemeCard>
       <ThemeCard name="Custom" :selected="isCustom" @select="selectAppTheme(CUSTOM_THEME_ID)">
         <ThemePreview v-if="customTokens" :tokens="customTokens" />
-        <div v-else h-full flex flex-col items-center justify-center gap-1 text-pf-faint bg-pf-bg class="text-[11px]">
+        <div v-else h-full flex flex-col items-center justify-center gap-1 text-pf-faint bg-pf-bg class="text-small">
           <span i-lucide-palette text-base></span>
           Starts from the current theme
         </div>

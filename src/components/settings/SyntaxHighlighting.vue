@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue"
 import SettingsSection from "./SettingsSection.vue"
-import ResetButton from "./ResetButton.vue"
+import Button from "../Button.vue"
 import ThemeCard from "./ThemeCard.vue"
 import ColorField from "./ColorField.vue"
 import SqlHighlighter from "../SqlHighlighter.vue"
@@ -44,7 +44,15 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
     description="Colors for SQL in the editor and previews. Pick a preset, or tune each token with Custom."
   >
     <template #actions>
-      <ResetButton v-if="!isSyntaxDefault" @click="selectSyntaxTheme(PUFFIN_SYNTAX_ID)" />
+      <Button
+        v-if="!isSyntaxDefault"
+        class="text-compact"
+        variant="secondary"
+        size="26"
+        icon="i-lucide-rotate-ccw"
+        @click="selectSyntaxTheme(PUFFIN_SYNTAX_ID)"
+        >Reset</Button
+      >
     </template>
 
     <div
@@ -71,7 +79,7 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
       </ThemeCard>
       <ThemeCard name="Custom" :selected="isCustom" @select="selectSyntaxTheme(CUSTOM_SYNTAX_ID)">
         <SqlHighlighter v-if="customSyntaxColors" :sql="CARD_SQL" :colors="customSyntaxColors" class="card-code" />
-        <div v-else h-full flex flex-col items-center justify-center gap-1 text-pf-faint bg-pf-bg class="text-[11px]">
+        <div v-else h-full flex flex-col items-center justify-center gap-1 text-pf-faint bg-pf-bg class="text-small">
           <span i-lucide-palette text-base></span>
           Starts from the current colors
         </div>
@@ -97,7 +105,7 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
         :class="isCustom ? 'border-l border-pf-line rounded-br-10px' : 'rounded-b-10px'"
         style="flex: 999 1 320px"
       >
-        <div px-3.5 py-2 border-b border-pf-line text-pf-label class="text-[11px]">preview.sql</div>
+        <div px-3.5 py-2 border-b border-pf-line text-pf-label class="text-small">preview.sql</div>
         <SqlHighlighter :sql="SAMPLE_SQL" class="preview-code" />
       </div>
     </div>
@@ -107,7 +115,7 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
 <style scoped>
 .preview-code {
   padding: 14px;
-  font-size: 12.5px;
+  font-size: theme("fontSize.body");
   line-height: 21px;
   overflow-x: auto;
   white-space: pre;
@@ -116,7 +124,7 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
 .card-code {
   height: 100%;
   padding: 7px 8px;
-  font-size: 9.5px;
+  font-size: theme("fontSize.micro");
   line-height: 15px;
   white-space: pre;
   overflow: hidden;

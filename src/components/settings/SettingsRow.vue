@@ -22,7 +22,7 @@ defineProps<{
   >
     <div flex-1 min-w-0>
       <div text-pf-strong>{{ label }}</div>
-      <div mt-1 text-pf-muted leading-normal class="text-[11.5px]">{{ hint }}</div>
+      <div mt-1 text-pf-muted leading-normal class="text-compact">{{ hint }}</div>
     </div>
     <slot />
   </component>

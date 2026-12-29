@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, computed, ref } from "vue"
-import ResetButton from "../components/settings/ResetButton.vue"
+import Button from "../components/Button.vue"
 import AppearanceSettings from "../components/settings/AppearanceSettings.vue"
 import SyntaxHighlighting from "../components/settings/SyntaxHighlighting.vue"
 import HistorySettings from "../components/settings/HistorySettings.vue"
@@ -58,10 +58,10 @@ const isAllDefault = computed(
 </script>
 
 <template>
-  <div ref="content" h-full overflow-y-auto bg-pf-bg text-pf-text class="text-[12.5px]" @scroll.passive="onScroll">
+  <div ref="content" h-full overflow-y-auto bg-pf-bg text-pf-text @scroll.passive="onScroll">
     <div flex gap-8 px-8 pt-7 pb-10>
       <nav aria-label="Settings sections" w-45 shrink-0 sticky top-7 self-start flex flex-col gap-0.5>
-        <h1 m-0 mb-4.5 text-pf-title font-semibold class="text-[22px] tracking-[-0.01em]">Settings</h1>
+        <h1 m-0 mb-4.5 text-pf-title font-semibold class="text-title tracking-[-0.01em]">Settings</h1>
         <a
           v-for="section in SECTIONS"
           :key="section.id"
@@ -99,7 +99,14 @@ const isAllDefault = computed(
         <HistorySettings />
 
         <div v-if="!isAllDefault" flex justify-end>
-          <ResetButton @click="resetAllSettings">Reset all to defaults</ResetButton>
+          <Button
+            class="text-compact"
+            variant="secondary"
+            size="26"
+            icon="i-lucide-rotate-ccw"
+            @click="resetAllSettings"
+            >Reset all to defaults</Button
+          >
         </div>
       </div>
     </div>

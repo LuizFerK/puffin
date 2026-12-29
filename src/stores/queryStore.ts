@@ -14,12 +14,16 @@ const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
 
-// Writes both lists whole, so every mutator loads first to never overwrite them with empty arrays
-async function persist() {
+// Writes a list whole, so every mutator loads first to never overwrite it with an empty array.
+// History changes on every run, so it is written alone instead of with the collection
+async function persistSaved() {
   const s = await getStore()
-  await s.set("savedQueries", savedQueries.value)
+  await Promise.all([s.set("savedQueries", savedQueries.value), s.set("lastSavedQueryId", lastSavedId)])
+}
+
+async function persistHistory() {
+  const s = await getStore()
   await s.set("historyQueries", historyQueries.value)
-  await s.set("lastSavedQueryId", lastSavedId)
 }
 
 // --- Public API ---
@@ -35,20 +39,16 @@ function loadQueries() {
 
 async function readQueries() {
   const s = await getStore()
+  const [rawQueries, rawLastId, rawHistory] = await Promise.all([
+    s.get<SavedQuery[]>("savedQueries"),
+    s.get<number>("lastSavedQueryId"),
+    s.get<HistoryQuery[]>("historyQueries"),
+  ])
 
-  const rawQueries = await s.get<SavedQuery[]>("savedQueries")
-  if (rawQueries) {
-    savedQueries.value = rawQueries
-  }
-
+  if (rawQueries) savedQueries.value = rawQueries
   // Files written before the counter existed start it after their highest id
-  const rawLastId = await s.get<number>("lastSavedQueryId")
   lastSavedId = Math.max(Number.isInteger(rawLastId) ? rawLastId! : 0, ...savedQueries.value.map((q) => q.id))
-
-  const rawHistory = await s.get<HistoryQuery[]>("historyQueries")
-  if (rawHistory) {
-    historyQueries.value = rawHistory
-  }
+  if (rawHistory) historyQueries.value = rawHistory
 
   loaded.value = true
 }
@@ -57,7 +57,7 @@ async function addQuery(query: Omit<SavedQuery, "id">) {
   await loadQueries()
   const id = ++lastSavedId
   savedQueries.value.push({ id, ...query })
-  await persist()
+  await persistSaved()
   return id
 }
 
@@ -66,13 +66,13 @@ async function updateQuery(id: number, query: Omit<SavedQuery, "id">) {
   await loadQueries()
   if (!savedQueries.value.some((q) => q.id === id)) throw new Error("The saved query no longer exists")
   savedQueries.value = savedQueries.value.map((q) => (q.id === id ? { id, ...query } : q))
-  await persist()
+  await persistSaved()
 }
 
 async function removeQuery(id: number) {
   await loadQueries()
   savedQueries.value = savedQueries.value.filter((q) => q.id !== id)
-  await persist()
+  await persistSaved()
 }
 
 const nextHistoryId = computed(() => {
@@ -105,19 +105,19 @@ async function addHistoryQuery(query: Omit<HistoryQuery, "id">) {
   await loadQueries()
   historyQueries.value.unshift({ id: nextHistoryId.value, ...query })
   pruneHistory()
-  await persist()
+  await persistHistory()
 }
 
 async function removeHistoryQuery(id: number) {
   await loadQueries()
   historyQueries.value = historyQueries.value.filter((q) => q.id !== id)
-  await persist()
+  await persistHistory()
 }
 
 async function clearHistory() {
   await loadQueries()
   historyQueries.value = []
-  await persist()
+  await persistHistory()
 }
 
 async function formatQuery(queryText: string) {

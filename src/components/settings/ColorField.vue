@@ -15,8 +15,8 @@ defineEmits<{ change: [color: string] }>()
     <ColorPicker :model-value="color" :aria-label="`${label} color`" @update:model-value="$emit('change', $event)" />
     <div flex-1 min-w-0>
       <div text-pf-strong truncate>{{ label }}</div>
-      <div v-if="hint" text-pf-faint truncate class="text-[11px]">{{ hint }}</div>
+      <div v-if="hint" text-pf-faint truncate class="text-small">{{ hint }}</div>
     </div>
-    <span text-pf-label class="text-[11px]">{{ color.toUpperCase() }}</span>
+    <span text-pf-label class="text-small">{{ color.toUpperCase() }}</span>
   </div>
 </template>

@@ -1,4 +1,4 @@
-import { ref, readonly, computed } from "vue"
+import { computed, readonly, ref, shallowReactive, toRef } from "vue"
 import { lazyStore } from "../helpers/storeHelpers"
 import type { ExplainDefaults } from "../sql/explain/rewrite"
 import {
@@ -59,83 +59,101 @@ export interface ExplainSettings extends ExplainDefaults {
   asPlan: boolean
 }
 
-const DEFAULT_EXPLAIN: ExplainSettings = { asPlan: true, buffers: true, verbose: false, settings: false }
+export interface Settings {
+  appTheme: string
+  customThemeColors: ThemeColors | null
+  syntaxTheme: string
+  customSyntaxColors: SyntaxColors | null
+  historyMaxCount: number
+  historyRetention: HistoryRetention
+  vimMode: boolean
+  confirmDestructive: boolean
+  explain: ExplainSettings
+}
 
-const DEFAULT_HISTORY_MAX_COUNT = 50
-const DEFAULT_HISTORY_RETENTION: HistoryRetention = "forever"
-const DEFAULT_VIM_MODE = false
-const DEFAULT_CONFIRM_DESTRUCTIVE = true
+const DEFAULTS: Readonly<Settings> = {
+  appTheme: PUFFIN_THEME_ID,
+  customThemeColors: null,
+  syntaxTheme: PUFFIN_SYNTAX_ID,
+  customSyntaxColors: null,
+  historyMaxCount: 50,
+  historyRetention: "forever",
+  vimMode: false,
+  confirmDestructive: true,
+  explain: Object.freeze({ asPlan: true, buffers: true, verbose: false, settings: false }),
+}
+
+const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[]
+
+// The file keeps the custom syntax colors under the name they had before syntax themes existed
+const STORED_KEYS: Record<keyof Settings, string> = {
+  ...(Object.fromEntries(KEYS.map((key) => [key, key])) as Record<keyof Settings, string>),
+  customSyntaxColors: "syntaxColors",
+}
+
+// A reset keeps the custom colors, so picking Custom again brings them back
+const RESET_KEYS = KEYS.filter((key) => key !== "customThemeColors" && key !== "customSyntaxColors")
+
+/** What the settings file may hold: any key can be missing or null, and older files lack newer explain options. */
+export type StoredSettings = {
+  [K in keyof Settings]?: (K extends "explain" ? Partial<ExplainSettings> : Settings[K]) | null
+}
 
 const STORE_FILE = "settings.json"
 
-const appTheme = ref(PUFFIN_THEME_ID)
-const customThemeColors = ref<ThemeColors | null>(null)
-const syntaxTheme = ref(PUFFIN_SYNTAX_ID)
-const customSyntaxColors = ref<SyntaxColors | null>(null)
-const historyMaxCount = ref(DEFAULT_HISTORY_MAX_COUNT)
-const historyRetention = ref<HistoryRetention>(DEFAULT_HISTORY_RETENTION)
-const vimMode = ref(DEFAULT_VIM_MODE)
-const confirmDestructive = ref(DEFAULT_CONFIRM_DESTRUCTIVE)
-const explain = ref<ExplainSettings>({ ...DEFAULT_EXPLAIN })
+// Every value is replaced whole, never mutated, so the state only tracks its top-level keys
+const state = shallowReactive<Settings>({ ...DEFAULTS })
 const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
 
 async function persist() {
   const s = await getStore()
-  await s.set("appTheme", appTheme.value)
-  await s.set("customThemeColors", customThemeColors.value)
-  await s.set("syntaxTheme", syntaxTheme.value)
-  await s.set("syntaxColors", customSyntaxColors.value)
-  await s.set("historyMaxCount", historyMaxCount.value)
-  await s.set("historyRetention", historyRetention.value)
-  await s.set("vimMode", vimMode.value)
-  await s.set("confirmDestructive", confirmDestructive.value)
-  await s.set("explain", explain.value)
+  await Promise.all(KEYS.map((key) => s.set(STORED_KEYS[key], state[key])))
+}
+
+// A color picker fires on every step of a drag; the colors apply at once, but the file is written once it settles
+let persistTimer: ReturnType<typeof setTimeout> | undefined
+function persistSoon() {
+  clearTimeout(persistTimer)
+  persistTimer = setTimeout(persist, 300)
+}
+
+async function readStored(): Promise<StoredSettings> {
+  const s = await getStore()
+  const values = await Promise.all(KEYS.map((key) => s.get(STORED_KEYS[key])))
+  return Object.fromEntries(KEYS.map((key, i) => [key, values[i]])) as StoredSettings
 }
 
 async function loadSettings() {
   if (loaded.value) return
-  const s = await getStore()
-
-  const rawAppTheme = await s.get<string>("appTheme")
-  const rawCustomTheme = await s.get<ThemeColors>("customThemeColors")
-  if (rawCustomTheme) customThemeColors.value = rawCustomTheme
-  if (rawAppTheme && (findAppTheme(rawAppTheme) || (rawAppTheme === CUSTOM_THEME_ID && rawCustomTheme))) {
-    appTheme.value = rawAppTheme
-  }
-
-  const rawSyntaxTheme = await s.get<string>("syntaxTheme")
-  const rawSyntaxColors = await s.get<SyntaxColors>("syntaxColors")
-  if (rawSyntaxColors) customSyntaxColors.value = { ...syntaxThemeColors(PUFFIN_SYNTAX_ID, null), ...rawSyntaxColors }
-  syntaxTheme.value = resolveSyntaxTheme(rawSyntaxTheme, customSyntaxColors.value)
-
-  const rawMaxCount = await s.get<number>("historyMaxCount")
-  if (rawMaxCount != null) {
-    historyMaxCount.value = rawMaxCount
-  }
-
-  const rawRetention = await s.get<HistoryRetention>("historyRetention")
-  if (rawRetention) {
-    historyRetention.value = rawRetention
-  }
-
-  const rawVimMode = await s.get<boolean>("vimMode")
-  if (rawVimMode != null) {
-    vimMode.value = rawVimMode
-  }
-
-  const rawConfirmDestructive = await s.get<boolean>("confirmDestructive")
-  if (rawConfirmDestructive != null) {
-    confirmDestructive.value = rawConfirmDestructive
-  }
-
-  const rawExplain = await s.get<Partial<ExplainSettings>>("explain")
-  if (rawExplain) {
-    explain.value = { ...DEFAULT_EXPLAIN, ...rawExplain }
-  }
-
+  Object.assign(state, resolveSettings(await readStored()))
   loaded.value = true
+}
+
+const present = (stored: StoredSettings) =>
+  Object.fromEntries(Object.entries(stored).filter(([, value]) => value != null)) as Partial<Settings>
+
+/** The settings a stored file stands for: defaults for what is missing, and themes that no longer exist dropped. */
+export function resolveSettings(stored: StoredSettings): Settings {
+  const customThemeColors = stored.customThemeColors ?? null
+  const customSyntaxColors = stored.customSyntaxColors
+    ? { ...syntaxThemeColors(PUFFIN_SYNTAX_ID, null), ...stored.customSyntaxColors }
+    : null
+  return {
+    ...DEFAULTS,
+    ...present(stored),
+    customThemeColors,
+    appTheme: resolveAppTheme(stored.appTheme, customThemeColors),
+    customSyntaxColors,
+    syntaxTheme: resolveSyntaxTheme(stored.syntaxTheme, customSyntaxColors),
+    explain: { ...DEFAULTS.explain, ...stored.explain },
+  }
+}
+
+function resolveAppTheme(stored: string | null | undefined, custom: ThemeColors | null) {
+  if (stored && (findAppTheme(stored) || (stored === CUSTOM_THEME_ID && custom))) return stored
+  return DEFAULTS.appTheme
 }
 
 function sameColors<T extends object>(a: T, b: T) {
@@ -149,117 +167,79 @@ function resolveSyntaxTheme(stored: string | null | undefined, custom: SyntaxCol
   return custom && !sameColors(custom, LEGACY_DEFAULT_SYNTAX_COLORS) ? CUSTOM_SYNTAX_ID : PUFFIN_SYNTAX_ID
 }
 
-const themeColors = computed(() => themeTokens(appTheme.value, customThemeColors.value))
-const syntaxColors = computed(() => syntaxThemeColors(syntaxTheme.value, customSyntaxColors.value))
+async function update(changes: Partial<Settings>) {
+  Object.assign(state, changes)
+  await persist()
+}
+
+const isDefault = (key: keyof Settings) => state[key] === DEFAULTS[key]
+
+const themeColors = computed(() => themeTokens(state.appTheme, state.customThemeColors))
+const syntaxColors = computed(() => syntaxThemeColors(state.syntaxTheme, state.customSyntaxColors))
 
 // Custom starts as a copy of the theme in use, so it can be tweaked instead of built from scratch
 async function selectAppTheme(id: string) {
-  if (id === CUSTOM_THEME_ID && !customThemeColors.value) {
-    customThemeColors.value = baseColors(themeColors.value)
-  }
-  appTheme.value = id
-  await persist()
+  if (id === CUSTOM_THEME_ID && !state.customThemeColors) state.customThemeColors = baseColors(themeColors.value)
+  await update({ appTheme: id })
 }
 
 async function updateCustomThemeColor(key: keyof ThemeColors, color: string) {
-  if (!customThemeColors.value) return
-  customThemeColors.value = { ...customThemeColors.value, [key]: color }
-  await persist()
+  if (!state.customThemeColors) return
+  state.customThemeColors = { ...state.customThemeColors, [key]: color }
+  persistSoon()
 }
 
 async function selectSyntaxTheme(id: string) {
-  if (id === CUSTOM_SYNTAX_ID && !customSyntaxColors.value) customSyntaxColors.value = { ...syntaxColors.value }
-  syntaxTheme.value = id
-  await persist()
+  if (id === CUSTOM_SYNTAX_ID && !state.customSyntaxColors) state.customSyntaxColors = { ...syntaxColors.value }
+  await update({ syntaxTheme: id })
 }
 
 async function updateSyntaxColor(token: keyof SyntaxColors, color: string) {
-  customSyntaxColors.value = { ...(customSyntaxColors.value ?? syntaxColors.value), [token]: color }
-  syntaxTheme.value = CUSTOM_SYNTAX_ID
-  await persist()
+  state.customSyntaxColors = { ...(state.customSyntaxColors ?? syntaxColors.value), [token]: color }
+  state.syntaxTheme = CUSTOM_SYNTAX_ID
+  persistSoon()
 }
 
-const isAppearanceDefault = computed(() => appTheme.value === PUFFIN_THEME_ID)
-const isSyntaxDefault = computed(() => syntaxTheme.value === PUFFIN_SYNTAX_ID)
-
-async function updateHistoryMaxCount(count: number) {
-  historyMaxCount.value = count
-  await persist()
-}
-
-async function updateHistoryRetention(retention: HistoryRetention) {
-  historyRetention.value = retention
-  await persist()
-}
-
-const isHistoryDefault = computed(
-  () => historyMaxCount.value === DEFAULT_HISTORY_MAX_COUNT && historyRetention.value === DEFAULT_HISTORY_RETENTION,
-)
-
-async function resetHistorySettings() {
-  historyMaxCount.value = DEFAULT_HISTORY_MAX_COUNT
-  historyRetention.value = DEFAULT_HISTORY_RETENTION
-  await persist()
-}
-
-async function updateVimMode(enabled: boolean) {
-  vimMode.value = enabled
-  await persist()
-}
-
-async function updateConfirmDestructive(enabled: boolean) {
-  confirmDestructive.value = enabled
-  await persist()
-}
-
-async function updateExplain(changes: Partial<ExplainSettings>) {
-  explain.value = { ...explain.value, ...changes }
-  await persist()
-}
-
+const isAppearanceDefault = computed(() => isDefault("appTheme"))
+const isSyntaxDefault = computed(() => isDefault("syntaxTheme"))
+const isHistoryDefault = computed(() => isDefault("historyMaxCount") && isDefault("historyRetention"))
+const isEditorDefault = computed(() => isDefault("vimMode") && isDefault("confirmDestructive"))
 const isExplainDefault = computed(() =>
-  (Object.keys(DEFAULT_EXPLAIN) as (keyof ExplainSettings)[]).every(
-    (key) => explain.value[key] === DEFAULT_EXPLAIN[key],
+  (Object.keys(DEFAULTS.explain) as (keyof ExplainSettings)[]).every(
+    (key) => state.explain[key] === DEFAULTS.explain[key],
   ),
 )
 
-const isEditorDefault = computed(
-  () => vimMode.value === DEFAULT_VIM_MODE && confirmDestructive.value === DEFAULT_CONFIRM_DESTRUCTIVE,
-)
-
-async function resetAllSettings() {
-  appTheme.value = PUFFIN_THEME_ID
-  syntaxTheme.value = PUFFIN_SYNTAX_ID
-  historyMaxCount.value = DEFAULT_HISTORY_MAX_COUNT
-  historyRetention.value = DEFAULT_HISTORY_RETENTION
-  vimMode.value = DEFAULT_VIM_MODE
-  confirmDestructive.value = DEFAULT_CONFIRM_DESTRUCTIVE
-  explain.value = { ...DEFAULT_EXPLAIN }
-  await persist()
-}
+const updateHistoryMaxCount = (historyMaxCount: number) => update({ historyMaxCount })
+const updateHistoryRetention = (historyRetention: HistoryRetention) => update({ historyRetention })
+const resetHistorySettings = () =>
+  update({ historyMaxCount: DEFAULTS.historyMaxCount, historyRetention: DEFAULTS.historyRetention })
+const updateVimMode = (vimMode: boolean) => update({ vimMode })
+const updateConfirmDestructive = (confirmDestructive: boolean) => update({ confirmDestructive })
+const updateExplain = (changes: Partial<ExplainSettings>) => update({ explain: { ...state.explain, ...changes } })
+const resetAllSettings = () => update(Object.fromEntries(RESET_KEYS.map((key) => [key, DEFAULTS[key]])))
 
 export function useSettingsStore() {
   return {
-    appTheme: readonly(appTheme),
-    customThemeColors: readonly(customThemeColors),
+    appTheme: readonly(toRef(state, "appTheme")),
+    customThemeColors: readonly(toRef(state, "customThemeColors")),
     themeColors,
     isAppearanceDefault,
     selectAppTheme,
     updateCustomThemeColor,
-    syntaxTheme: readonly(syntaxTheme),
-    customSyntaxColors: readonly(customSyntaxColors),
+    syntaxTheme: readonly(toRef(state, "syntaxTheme")),
+    customSyntaxColors: readonly(toRef(state, "customSyntaxColors")),
     syntaxColors,
     isSyntaxDefault,
     selectSyntaxTheme,
-    historyMaxCount,
-    historyRetention,
+    historyMaxCount: toRef(state, "historyMaxCount"),
+    historyRetention: toRef(state, "historyRetention"),
     isHistoryDefault,
-    vimMode,
-    confirmDestructive,
+    vimMode: toRef(state, "vimMode"),
+    confirmDestructive: toRef(state, "confirmDestructive"),
     isEditorDefault,
-    explain,
+    explain: toRef(state, "explain"),
     isExplainDefault,
-    loaded,
     loadSettings,
     updateSyntaxColor,
     updateHistoryMaxCount,

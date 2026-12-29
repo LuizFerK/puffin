@@ -2,7 +2,7 @@
 import SettingsSection from "./SettingsSection.vue"
 import SettingsRow from "./SettingsRow.vue"
 import SettingsSelect from "./SettingsSelect.vue"
-import ResetButton from "./ResetButton.vue"
+import Button from "../Button.vue"
 import { useSettingsStore, HISTORY_RETENTION_OPTIONS } from "../../stores/settingsStore"
 import type { HistoryRetention } from "../../stores/settingsStore"
 
@@ -16,8 +16,6 @@ const {
 } = useSettingsStore()
 
 const countOptions = [10, 25, 50, 100, 200, 500].map((n) => ({ value: n, label: String(n) }))
-
-const retentionOptions = HISTORY_RETENTION_OPTIONS.map((o) => ({ value: o.value as string | number, label: o.label }))
 </script>
 
 <template>
@@ -27,7 +25,15 @@ const retentionOptions = HISTORY_RETENTION_OPTIONS.map((o) => ({ value: o.value 
     description="Older queries are removed when either limit is reached."
   >
     <template #actions>
-      <ResetButton v-if="!isHistoryDefault" @click="resetHistorySettings" />
+      <Button
+        v-if="!isHistoryDefault"
+        class="text-compact"
+        variant="secondary"
+        size="26"
+        icon="i-lucide-rotate-ccw"
+        @click="resetHistorySettings"
+        >Reset</Button
+      >
     </template>
 
     <SettingsRow label="Maximum queries" hint="The oldest queries go first once the list is full.">
@@ -42,7 +48,7 @@ const retentionOptions = HISTORY_RETENTION_OPTIONS.map((o) => ({ value: o.value 
     <SettingsRow label="Keep history for" hint="Queries older than this are removed automatically.">
       <SettingsSelect
         :model-value="historyRetention"
-        :options="retentionOptions"
+        :options="HISTORY_RETENTION_OPTIONS"
         label="Keep history for"
         @update:model-value="updateHistoryRetention($event as HistoryRetention)"
       />
