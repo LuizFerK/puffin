@@ -257,11 +257,86 @@ function transactionFromVim(id: string, action: "begin" | "commit" | "rollback")
   void endTransaction(tab, action === "commit")
 }
 
+// Like the Explain button, it becomes the mode Ctrl+Shift+Enter repeats
+function explainFromVim(id: string, queries: string[], mode: ExplainMode) {
+  const tab = findTab(id)
+  if (!tab) return
+  if (tab.isBusy.value) return BUSY_MESSAGE
+  if (!queries.length) return "No statement to explain"
+  lastExplain.value = mode
+  requestExecute(id, queries, mode)
+}
+
+const vimHelpOpen = ref(false)
+
+function closeVimHelp() {
+  vimHelpOpen.value = false
+  editorRef.value?.focus()
+}
+
+// The editor keeps focus while the help shows, so Escape is caught before vim gets it
+function closeVimHelpOnEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape") return
+  event.stopPropagation()
+  event.preventDefault()
+  closeVimHelp()
+}
+
+watch(vimHelpOpen, (open) => {
+  if (open) document.addEventListener("keydown", closeVimHelpOnEscape, true)
+  else document.removeEventListener("keydown", closeVimHelpOnEscape, true)
+})
+onBeforeUnmount(() => document.removeEventListener("keydown", closeVimHelpOnEscape, true))
+
 const exCommands: ConsoleExCommand[] = [
-  { name: "connect", prefix: "conn", run: connectFromVim },
-  { name: "begin", prefix: "beg", run: (id) => transactionFromVim(id, "begin") },
-  { name: "commit", prefix: "comm", run: (id) => transactionFromVim(id, "commit") },
-  { name: "rollback", prefix: "roll", run: (id) => transactionFromVim(id, "rollback") },
+  {
+    name: "connect",
+    prefix: "conn",
+    args: "<connection>[/<database>]",
+    description: "Switch this tab to a connection, a database on it, or a database on the current server",
+    run: connectFromVim,
+  },
+  {
+    name: "explain",
+    prefix: "exp",
+    description: "Show the plan of the selected statements, or of the one under the cursor, without running them",
+    run: (id, _, statements) => explainFromVim(id, statements(), "plan"),
+  },
+  {
+    name: "analyse",
+    prefix: "ana",
+    aliases: ["analyze"],
+    description:
+      "EXPLAIN ANALYZE the selected statements, or the one under the cursor, then roll back what they changed",
+    run: (id, _, statements) => explainFromVim(id, statements(), "analyze"),
+  },
+  {
+    name: "begin",
+    prefix: "beg",
+    description: "Open a transaction",
+    run: (id) => transactionFromVim(id, "begin"),
+  },
+  {
+    name: "commit",
+    prefix: "comm",
+    description: "Commit the open transaction",
+    run: (id) => transactionFromVim(id, "commit"),
+  },
+  {
+    name: "rollback",
+    prefix: "roll",
+    description: "Roll back the open transaction",
+    run: (id) => transactionFromVim(id, "rollback"),
+  },
+  {
+    name: "help",
+    prefix: "h",
+    description: "List these commands",
+    run: () => {
+      vimHelpOpen.value = true
+      return undefined
+    },
+  },
 ]
 
 // Runs `queries` in order, or the whole editor text without them. With `explain`, shows their plans:
@@ -832,6 +907,26 @@ function connectionName(tab: Tab) {
           <Button variant="solid" @click="saveToCollection(true)">Save</Button>
         </template>
       </template>
+    </Modal>
+
+    <Modal :open="vimHelpOpen" title="Vim commands" wide @close="closeVimHelp">
+      <dl flex flex-col gap-3 text-sm>
+        <div v-for="command in exCommands" :key="command.name" flex gap-4>
+          <dt w-64 shrink-0 font-mono text-pf-strong>
+            :{{ command.prefix
+            }}<span v-if="command.prefix !== command.name" text-pf-faint
+              >[{{ command.name.slice(command.prefix.length) }}]</span
+            ><template v-if="command.args"> {{ command.args }}</template
+            ><span v-for="alias in command.aliases" :key="alias" text-pf-faint>, :{{ alias }}</span>
+          </dt>
+          <dd text-pf-muted>{{ command.description }}</dd>
+        </div>
+      </dl>
+      <p mt-5 text-xs text-pf-faint>
+        From visual mode, <span font-mono>:'&lt;,'&gt;explain</span> covers every statement the selection touches; a
+        range like <span font-mono>:%explain</span> works too. Vim's own commands such as <span font-mono>:s</span>,
+        <span font-mono>:g</span> and <span font-mono>:sort</span> keep working.
+      </p>
     </Modal>
   </div>
 </template>

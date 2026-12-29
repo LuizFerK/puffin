@@ -1,8 +1,14 @@
 import type * as monaco from "monaco-editor"
 import { VimMode } from "monaco-vim"
 
+// The lines an ex command was given, counted from 1, as in `:3,7cmd` or the `:'<,'>` a visual selection fills in
+export interface ExRange {
+  start: number
+  end: number
+}
+
 // Returns a message for the vim status bar, if any
-export type ExCommandHandler = (argString: string) => string | undefined
+export type ExCommandHandler = (argString: string, range: ExRange | null) => string | undefined
 
 interface ExCommandContext {
   editor: monaco.editor.ICodeEditor
@@ -12,7 +18,12 @@ interface ExCommandContext {
 // The runtime API monaco-vim inherits from CodeMirror; its typings leave it out
 const { Vim } = VimMode as unknown as {
   Vim: {
-    defineEx(name: string, prefix: string, fn: (cm: ExCommandContext, params: { argString?: string }) => void): void
+    // `line` and `lineEnd` count from 0
+    defineEx(
+      name: string,
+      prefix: string,
+      fn: (cm: ExCommandContext, params: { argString?: string; line?: number; lineEnd?: number }) => void,
+    ): void
     handleKey(cm: VimAdapter, key: string, origin: string): boolean
   }
 }
@@ -114,7 +125,11 @@ export function defineExCommand(
   if (!byEditor) {
     const registered = new WeakMap<monaco.editor.ICodeEditor, ExCommandHandler>()
     Vim.defineEx(name, prefix, (cm, params) => {
-      const message = registered.get(cm.editor)?.(params.argString?.trim() ?? "")
+      const { line, lineEnd = line } = params
+      // Vim asks before running a backwards range such as `:7,3cmd`; here it is simply turned around
+      const range =
+        line === undefined ? null : { start: Math.min(line, lineEnd!) + 1, end: Math.max(line, lineEnd!) + 1 }
+      const message = registered.get(cm.editor)?.(params.argString?.trim() ?? "", range)
       if (message) cm.openNotification(message)
     })
     handlers.set(name, (byEditor = registered))
