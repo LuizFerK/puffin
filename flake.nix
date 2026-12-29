@@ -54,7 +54,7 @@
             inherit (finalAttrs) pname version src;
             inherit pnpm;
             fetcherVersion = 4;
-            hash = "sha256-9pKGCjCCmIzjnlfmfKAyyWsLR60I33WOdZLy7n6zWdI=";
+            hash = "sha256-cq8QhSV/6O5vDn3jU294EJ86WIZR3PIJqJXsOx56fPo=";
           };
 
           cargoRoot = "src-tauri";
