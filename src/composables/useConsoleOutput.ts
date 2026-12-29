@@ -61,7 +61,9 @@ export function useConsoleOutput() {
     if (last?.text !== label) add({ kind: "target", text: label })
   }
 
-  const clear = () => { entries.value = [] }
+  const clear = () => {
+    entries.value = []
+  }
 
   return { entries, add, transition, target, clear }
 }

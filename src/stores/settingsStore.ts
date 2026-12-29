@@ -193,9 +193,7 @@ async function updateHistoryRetention(retention: HistoryRetention) {
 }
 
 const isHistoryDefault = computed(
-  () =>
-    historyMaxCount.value === DEFAULT_HISTORY_MAX_COUNT &&
-    historyRetention.value === DEFAULT_HISTORY_RETENTION,
+  () => historyMaxCount.value === DEFAULT_HISTORY_MAX_COUNT && historyRetention.value === DEFAULT_HISTORY_RETENTION,
 )
 
 async function resetHistorySettings() {
@@ -220,13 +218,13 @@ async function updateExplain(changes: Partial<ExplainSettings>) {
 }
 
 const isExplainDefault = computed(() =>
-  (Object.keys(DEFAULT_EXPLAIN) as (keyof ExplainSettings)[]).every((key) => explain.value[key] === DEFAULT_EXPLAIN[key]),
+  (Object.keys(DEFAULT_EXPLAIN) as (keyof ExplainSettings)[]).every(
+    (key) => explain.value[key] === DEFAULT_EXPLAIN[key],
+  ),
 )
 
 const isEditorDefault = computed(
-  () =>
-    vimMode.value === DEFAULT_VIM_MODE &&
-    confirmDestructive.value === DEFAULT_CONFIRM_DESTRUCTIVE,
+  () => vimMode.value === DEFAULT_VIM_MODE && confirmDestructive.value === DEFAULT_CONFIRM_DESTRUCTIVE,
 )
 
 async function resetAllSettings() {

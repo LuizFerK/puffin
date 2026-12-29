@@ -79,7 +79,8 @@ async function copy() {
         hover:bg-pf-hover
         @click="copy"
       >
-        <span :class="copied ? 'i-lucide-check' : 'i-lucide-copy'" w="[15px]" h="[15px]"></span>{{ copied ? "Copied" : "Copy SQL" }}
+        <span :class="copied ? 'i-lucide-check' : 'i-lucide-copy'" w="[15px]" h="[15px]"></span
+        >{{ copied ? "Copied" : "Copy SQL" }}
       </button>
       <button
         type="button"
@@ -110,8 +111,22 @@ async function copy() {
       </div>
     </div>
 
-    <footer flex flex-wrap gap="[16px]" px="[28px]" py="[12px]" border-t border-t-solid border-pf-line text-pf-label text="[11px]">
-      <span>{{ lineCount }} {{ lineCount === 1 ? "line" : "lines" }} · {{ statementCount }} {{ statementCount === 1 ? "statement" : "statements" }}</span>
+    <footer
+      flex
+      flex-wrap
+      gap="[16px]"
+      px="[28px]"
+      py="[12px]"
+      border-t
+      border-t-solid
+      border-pf-line
+      text-pf-label
+      text="[11px]"
+    >
+      <span
+        >{{ lineCount }} {{ lineCount === 1 ? "line" : "lines" }} · {{ statementCount }}
+        {{ statementCount === 1 ? "statement" : "statements" }}</span
+      >
       <div flex-1></div>
       <span>Saving from a console tab updates this query when the name is unchanged</span>
     </footer>

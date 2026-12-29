@@ -6,7 +6,16 @@ const model = defineModel<string>({ required: true })
 <!-- Width comes from the caller -->
 <template>
   <label relative block>
-    <span i-lucide-search absolute left="[10px]" top="[10px]" w="[14px]" h="[14px]" text-pf-faint pointer-events-none></span>
+    <span
+      i-lucide-search
+      absolute
+      left="[10px]"
+      top="[10px]"
+      w="[14px]"
+      h="[14px]"
+      text-pf-faint
+      pointer-events-none
+    ></span>
     <input
       v-model="model"
       type="search"

@@ -137,8 +137,7 @@ const STRUCTURAL_KEYS = new Set([
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const isPlanNode = (value: unknown): value is RawPlanNode =>
-  isObject(value) && typeof value["Node Type"] === "string"
+const isPlanNode = (value: unknown): value is RawPlanNode => isObject(value) && typeof value["Node Type"] === "string"
 
 const num = (value: unknown): number | null => (typeof value === "number" ? value : null)
 
@@ -242,8 +241,7 @@ function buildNode(
     actual,
     neverExecuted,
     totalRows: actual && actual.rows * actual.loops,
-    inclusiveTime:
-      actual?.totalTime == null ? null : (actual.totalTime * actual.loops) / processes,
+    inclusiveTime: actual?.totalTime == null ? null : (actual.totalTime * actual.loops) / processes,
     exclusiveTime: null,
     share: null,
     misestimate: actual && !neverExecuted ? misestimate(estimate.rows, actual.rows) : null,
@@ -336,8 +334,7 @@ function allocateCtes(nodes: PlanNode[], time: Map<number, number>, buffers: Map
   }
 }
 
-const emptyBuffers = (): Buffers =>
-  Object.fromEntries(BUFFER_FIELDS.map((field) => [field, 0])) as unknown as Buffers
+const emptyBuffers = (): Buffers => Object.fromEntries(BUFFER_FIELDS.map((field) => [field, 0])) as unknown as Buffers
 
 function readBuffers(raw: Record<string, unknown>): Buffers | null {
   if (!BUFFER_FIELDS.some((field) => BUFFER_KEYS[field] in raw)) return null

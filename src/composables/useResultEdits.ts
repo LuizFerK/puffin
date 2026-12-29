@@ -2,19 +2,10 @@ import { computed, ref, shallowRef, watch, type InjectionKey, type Ref } from "v
 import { invoke } from "@tauri-apps/api/core"
 import type { CellValue, Notice, PgError, QueryResult, Settled, TxStatus } from "../types"
 import type { ConnectionParams } from "../helpers/connectionHelpers"
-import {
-  buildRowUpdates,
-  cellKey,
-  editorText,
-  type PendingEdits,
-} from "../helpers/cellHelpers"
+import { buildRowUpdates, cellKey, editorText, type PendingEdits } from "../helpers/cellHelpers"
 
 // Copies only the touched rows; untouched rows keep their identity
-function patchRows(
-  rows: CellValue[][],
-  targets: [number, number][][],
-  updated: CellValue[][],
-): CellValue[][] {
+function patchRows(rows: CellValue[][], targets: [number, number][][], updated: CellValue[][]): CellValue[][] {
   const next = rows.slice()
   targets.forEach((cells, i) =>
     cells.forEach(([row, col], j) => {
@@ -85,14 +76,11 @@ export function useResultEdits(
     editing.value = { row, col }
   }
 
-  const isEditing = (row: number, col: number) =>
-    editing.value?.row === row && editing.value?.col === col
+  const isEditing = (row: number, col: number) => editing.value?.row === row && editing.value?.col === col
 
   function setCell(row: number, col: number, text: string | null) {
     const key = cellKey(row, col)
-    updatePending((next) =>
-      isUnchanged(row, col, text) ? next.delete(key) : next.set(key, text),
-    )
+    updatePending((next) => (isUnchanged(row, col, text) ? next.delete(key) : next.set(key, text)))
   }
 
   // No-ops once the edit settled, so the blur fired when the editor unmounts is harmless
@@ -126,10 +114,15 @@ export function useResultEdits(
     isApplying.value = true
 
     try {
-      const { rows: updated, transaction, notices } = await invoke<{ rows: CellValue[][] } & Settled>(
-        "apply_cell_edits",
-        { sessionId: session.id, connection: conn, edits: updates },
-      )
+      const {
+        rows: updated,
+        transaction,
+        notices,
+      } = await invoke<{ rows: CellValue[][] } & Settled>("apply_cell_edits", {
+        sessionId: session.id,
+        connection: conn,
+        edits: updates,
+      })
       // A tab that switched targets meanwhile already has a new session
       if (connection.value === conn) session.onApplied({ rowCount: updates.length, transaction, notices })
       // Replacing the result also resets pending edits through the watcher above
@@ -141,7 +134,10 @@ export function useResultEdits(
       applyError.value = { detail: error.detail, hint: error.hint, ...(error.code ? { code: error.code } : {}) }
       if (connection.value === conn) {
         session.onApplied({
-          rowCount: updates.length, transaction: error.transaction, notices: error.notices ?? [], error: applyError.value,
+          rowCount: updates.length,
+          transaction: error.transaction,
+          notices: error.notices ?? [],
+          error: applyError.value,
         })
       }
     } finally {
@@ -149,8 +145,7 @@ export function useResultEdits(
     }
   }
 
-  const previewSql = () =>
-    invoke<string[]>("preview_cell_edits", { edits: rowUpdates.value.updates })
+  const previewSql = () => invoke<string[]>("preview_cell_edits", { edits: rowUpdates.value.updates })
 
   return {
     pending,
@@ -171,5 +166,4 @@ export function useResultEdits(
   }
 }
 
-export const RESULT_EDITS_KEY: InjectionKey<ReturnType<typeof useResultEdits>> =
-  Symbol("resultEdits")
+export const RESULT_EDITS_KEY: InjectionKey<ReturnType<typeof useResultEdits>> = Symbol("resultEdits")

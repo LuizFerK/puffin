@@ -32,9 +32,7 @@ defineExpose({ focus: () => input.value?.focus() })
       ref="input"
       v-bind="$attrs"
       :value="modelValue"
-      @input="
-        $emit('update:modelValue', ($event.target as HTMLInputElement).value)
-      "
+      @input="$emit('update:modelValue', ($event.target as HTMLInputElement).value)"
       :type="type"
       :placeholder="placeholder"
       block
@@ -51,10 +49,7 @@ defineExpose({ focus: () => input.value?.focus() })
       placeholder:text-pf-dim
       outline-none
       transition-colors
-      :class="[
-        tone === 'danger' ? 'focus:border-red-500/50' : 'focus:border-emerald-500',
-        { 'font-mono': mono },
-      ]"
+      :class="[tone === 'danger' ? 'focus:border-red-500/50' : 'focus:border-emerald-500', { 'font-mono': mono }]"
     />
   </label>
 </template>

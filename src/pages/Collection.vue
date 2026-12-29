@@ -107,7 +107,13 @@ async function confirmDelete() {
       <div px="[24px]" pt="[28px]" pb="[16px]">
         <PageHeader title="Collection" :subtitle="subtitle" />
         <SearchInput v-model="search" mt="[18px]" label="Search saved queries" placeholder="Search names and SQL" />
-        <FilterChips v-if="filterOptions.length > 2" :model-value="activeFilter" @update:model-value="connectionFilter = $event" :options="filterOptions" mt="[12px]" />
+        <FilterChips
+          v-if="filterOptions.length > 2"
+          :model-value="activeFilter"
+          @update:model-value="connectionFilter = $event"
+          :options="filterOptions"
+          mt="[12px]"
+        />
       </div>
       <QueryList
         :queries="visibleQueries"
@@ -131,11 +137,7 @@ async function confirmDelete() {
       Saved queries show up here
     </div>
 
-    <Modal
-      :open="isDeleteModalOpen"
-      title="Delete Query"
-      @close="isDeleteModalOpen = false"
-    >
+    <Modal :open="isDeleteModalOpen" title="Delete Query" @close="isDeleteModalOpen = false">
       <p text-sm text-gray-400>
         Are you sure you want to delete
         <span font-semibold text-gray-200>{{ queryToDelete?.name }}</span

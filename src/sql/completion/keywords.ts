@@ -15,37 +15,13 @@ export const STATEMENT_KEYWORDS = [
   "ROLLBACK",
 ]
 
-export const JOIN_KEYWORDS = [
-  "JOIN",
-  "INNER JOIN",
-  "LEFT JOIN",
-  "RIGHT JOIN",
-  "FULL JOIN",
-  "CROSS JOIN",
-]
+export const JOIN_KEYWORDS = ["JOIN", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN", "CROSS JOIN"]
 
 /** Keywords that can follow a complete expression inside a predicate. */
-export const PREDICATE_KEYWORDS = [
-  "AND",
-  "OR",
-  "IS NULL",
-  "IS NOT NULL",
-  "IN",
-  "NOT IN",
-  "LIKE",
-  "ILIKE",
-  "BETWEEN",
-]
+export const PREDICATE_KEYWORDS = ["AND", "OR", "IS NULL", "IS NOT NULL", "IN", "NOT IN", "LIKE", "ILIKE", "BETWEEN"]
 
 /** Keywords that can start an expression. */
-export const EXPRESSION_KEYWORDS = [
-  "CASE",
-  "NOT",
-  "EXISTS",
-  "NULL",
-  "TRUE",
-  "FALSE",
-]
+export const EXPRESSION_KEYWORDS = ["CASE", "NOT", "EXISTS", "NULL", "TRUE", "FALSE"]
 
 export const VALUE_KEYWORDS = ["DEFAULT", "NULL", "TRUE", "FALSE"]
 

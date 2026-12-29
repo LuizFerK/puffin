@@ -195,8 +195,7 @@ function tokenize(sql: string) {
       const word = sql.slice(start, i)
       const lower = word.toLowerCase()
       if (KEYWORDS.has(lower)) tokens.push({ type: "keyword", value: word })
-      else if (FUNCTIONS.has(lower))
-        tokens.push({ type: "function", value: word })
+      else if (FUNCTIONS.has(lower)) tokens.push({ type: "function", value: word })
       else if (TYPES.has(lower)) tokens.push({ type: "type", value: word })
       else tokens.push({ type: "ident", value: word })
       continue

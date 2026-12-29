@@ -94,10 +94,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
       :aria-expanded="isOpen"
       @click="togglePicker"
     >
-      <div
-        class="picker-swatch-inner"
-        :class="{ 'picker-swatch-inner--open': isOpen }"
-      ></div>
+      <div class="picker-swatch-inner" :class="{ 'picker-swatch-inner--open': isOpen }"></div>
     </button>
 
     <!-- Popup -->
@@ -130,16 +127,8 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
         <!-- Custom color row -->
         <div flex items-center gap-2>
           <!-- Native picker (hidden behind swatch) -->
-          <label
-            class="picker-custom-swatch"
-            :style="{ backgroundColor: modelValue }"
-          >
-            <input
-              type="color"
-              :value="modelValue"
-              @input="handleNativeInput"
-              class="picker-native"
-            />
+          <label class="picker-custom-swatch" :style="{ backgroundColor: modelValue }">
+            <input type="color" :value="modelValue" @input="handleNativeInput" class="picker-native" />
           </label>
           <input
             v-model="hexInput"

@@ -64,9 +64,7 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
 
     if (segments.length === 0) {
       const fullText = model.getValue()
-      return fullText
-        ? { start: 0, end: fullText.length, text: fullText }
-        : null
+      return fullText ? { start: 0, end: fullText.length, text: fullText } : null
     }
 
     // Exact match
@@ -80,10 +78,7 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     let nearest = segments[0]
     let minDist = Infinity
     for (const seg of segments) {
-      const dist = Math.min(
-        Math.abs(cursorOffset - seg.start),
-        Math.abs(cursorOffset - seg.end),
-      )
+      const dist = Math.min(Math.abs(cursorOffset - seg.start), Math.abs(cursorOffset - seg.end))
       if (dist < minDist) {
         minDist = dist
         nearest = seg
@@ -155,12 +150,7 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
 
     decorationCollection.set([
       {
-        range: new monaco.Range(
-          startPos.lineNumber,
-          1,
-          endPos.lineNumber,
-          model.getLineMaxColumn(endPos.lineNumber),
-        ),
+        range: new monaco.Range(startPos.lineNumber, 1, endPos.lineNumber, model.getLineMaxColumn(endPos.lineNumber)),
         options: {
           isWholeLine: true,
           className: "active-query-highlight",

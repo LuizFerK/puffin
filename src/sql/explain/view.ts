@@ -69,8 +69,7 @@ export function misestimateFlag(node: PlanNode): string | null {
   return `${formatTimes(misestimate.factor)}× ${misestimate.direction}`
 }
 
-const formatTimes = (factor: number) =>
-  factor.toLocaleString("en-US", { maximumFractionDigits: factor < 100 ? 1 : 0 })
+const formatTimes = (factor: number) => factor.toLocaleString("en-US", { maximumFractionDigits: factor < 100 ? 1 : 0 })
 
 /** The warning under a node with a flagged estimate, in words. */
 export function misestimateWarning(node: PlanNode): string | null {
@@ -178,16 +177,26 @@ function estimateCell(query: ExplainQuery): StatCell {
   if (!node) return { label: "ROW ESTIMATES", value: "exact", note: "every node" }
   const { name, target } = splitTitle(node.title)
   const { factor, direction } = node.misestimate!
-  return { label: "WORST ESTIMATE", value: name, note: [target, `${formatTimes(factor)}× ${direction}`].filter(Boolean).join(", ") }
+  return {
+    label: "WORST ESTIMATE",
+    value: name,
+    note: [target, `${formatTimes(factor)}× ${direction}`].filter(Boolean).join(", "),
+  }
 }
 
 function estimateCells(query: ExplainQuery): StatCell[] {
   const { root } = query
   const depth = Math.max(...query.nodes.map((node) => node.depth)) + 1
   const cells: (StatCell | null)[] = [
-    { label: "TOTAL COST", value: root.estimate.totalCost.toFixed(2), note: `startup ${root.estimate.startupCost.toFixed(2)}` },
+    {
+      label: "TOTAL COST",
+      value: root.estimate.totalCost.toFixed(2),
+      note: `startup ${root.estimate.startupCost.toFixed(2)}`,
+    },
     { label: "EST. ROWS", value: formatRows(root.estimate.rows), note: `${root.estimate.width} bytes wide` },
-    query.planningTime === null ? null : { label: "PLANNING", value: formatDuration(query.planningTime), note: "not executed" },
+    query.planningTime === null
+      ? null
+      : { label: "PLANNING", value: formatDuration(query.planningTime), note: "not executed" },
     { label: "NODES", value: String(query.nodes.length), note: `${depth} ${depth === 1 ? "level" : "levels"} deep` },
   ]
   return cells.filter((cell): cell is StatCell => cell !== null)

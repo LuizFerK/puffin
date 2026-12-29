@@ -37,7 +37,9 @@ function summary(entry: OutputEntry) {
   if (isCancelled(entry.error)) return "Cancelled"
   if (entry.error) return "Error"
   if (entry.rowCount === undefined) return ""
-  return entry.shownRows === undefined ? plural(entry.rowCount, "row") : `${entry.shownRows} of ${plural(entry.rowCount, "row")}`
+  return entry.shownRows === undefined
+    ? plural(entry.rowCount, "row")
+    : `${entry.shownRows} of ${plural(entry.rowCount, "row")}`
 }
 
 function summaryClass(entry: OutputEntry) {
@@ -55,32 +57,37 @@ async function copy(entry: OutputEntry) {
   await navigator.clipboard.writeText(entry.sql!)
   copiedId.value = entry.id
   clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copiedId.value = null }, 1500)
+  copiedTimer = setTimeout(() => {
+    copiedId.value = null
+  }, 1500)
 }
 
 const scrollToEnd = () => list.value?.scrollTo({ top: list.value.scrollHeight })
 
 // Follows new entries unless the user scrolled up to read older ones
-watch(() => props.entries[props.entries.length - 1]?.id, async () => {
-  const el = list.value
-  const following = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40
-  await nextTick()
-  if (following) scrollToEnd()
-})
+watch(
+  () => props.entries[props.entries.length - 1]?.id,
+  async () => {
+    const el = list.value
+    const following = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    await nextTick()
+    if (following) scrollToEnd()
+  },
+)
 
 onMounted(scrollToEnd)
 onBeforeUnmount(() => clearTimeout(copiedTimer))
 </script>
 
 <template>
-  <div class="text-[12px] leading-[18px]" ref="list" flex-1 min-h-0 overflow-y-auto py-2 >
+  <div class="text-[12px] leading-[18px]" ref="list" flex-1 min-h-0 overflow-y-auto py-2>
     <div v-if="!entries.length" h-full flex flex-col items-center justify-center gap-2 px-6 text-center text-pf-faint>
       <div i-lucide-scroll-text text-2xl text-pf-dim></div>
       <span>Statements run in this tab, their row counts and server messages show up here</span>
     </div>
 
     <template v-for="entry in entries" :key="entry.id">
-      <div class="text-[11px]" v-if="entry.kind === 'target'" flex items-center gap-2 px-4 pt-3 pb-1.5 text-pf-faint >
+      <div class="text-[11px]" v-if="entry.kind === 'target'" flex items-center gap-2 px-4 pt-3 pb-1.5 text-pf-faint>
         <div i-lucide-database shrink-0></div>
         <span shrink-0>{{ entry.text }}</span>
         <div flex-1 h-px bg-pf-line></div>
@@ -110,12 +117,19 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
         <span flex items-center gap-0.5 w-13 justify-end opacity-0 group-hover:opacity-100 transition-opacity>
           <template v-if="entry.sql">
             <button
-              type="button" class="output-action"
-              :title="copiedId === entry.id ? 'Copied!' : 'Copy the statement'" @click="copy(entry)"
+              type="button"
+              class="output-action"
+              :title="copiedId === entry.id ? 'Copied!' : 'Copy the statement'"
+              @click="copy(entry)"
             >
               <div :class="copiedId === entry.id ? 'i-lucide-check text-emerald-400' : 'i-lucide-copy'"></div>
             </button>
-            <button type="button" class="output-action" title="Append the statement to the editor" @click="emit('append-sql', entry.sql!)">
+            <button
+              type="button"
+              class="output-action"
+              title="Append the statement to the editor"
+              @click="emit('append-sql', entry.sql!)"
+            >
               <div i-lucide-text-cursor-input></div>
             </button>
           </template>
@@ -126,12 +140,14 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
             <div v-if="entry.error.hint" text-pf-muted whitespace-pre-wrap>Hint: {{ entry.error.hint }}</div>
           </template>
           <div
-            v-for="(notice, i) in entry.notices" :key="i" whitespace-pre-wrap
+            v-for="(notice, i) in entry.notices"
+            :key="i"
+            whitespace-pre-wrap
             :class="notice.severity === 'WARNING' ? 'text-amber-400' : 'text-pf-muted'"
           >
-            {{ notice.severity }}: {{ notice.message }}<template v-if="notice.detail">
-              <br>{{ notice.detail }}</template><template v-if="notice.hint">
-              <br>Hint: {{ notice.hint }}</template>
+            {{ notice.severity }}: {{ notice.message
+            }}<template v-if="notice.detail"> <br />{{ notice.detail }}</template
+            ><template v-if="notice.hint"> <br />Hint: {{ notice.hint }}</template>
           </div>
         </div>
       </div>

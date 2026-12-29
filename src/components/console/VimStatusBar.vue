@@ -58,7 +58,10 @@ defineExpose({ container })
     </span>
     <span v-if="statement" shrink-0>Statement {{ statement.index }} of {{ statement.total }}</span>
     <!-- monaco-vim renders its ex prompt and messages here -->
-    <div ref="container" class="vim-status-content flex-1 min-w-0 h-full flex items-center whitespace-pre overflow-hidden text-pf-soft"></div>
+    <div
+      ref="container"
+      class="vim-status-content flex-1 min-w-0 h-full flex items-center whitespace-pre overflow-hidden text-pf-soft"
+    ></div>
     <span v-if="cursor" shrink-0>Ln {{ cursor.line }}, Col {{ cursor.column }}</span>
     <span v-if="vim" shrink-0>vim</span>
     <span shrink-0>PostgreSQL</span>

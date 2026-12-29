@@ -82,10 +82,7 @@ const RULES: Rule[] = [
   { type: "unknown", pattern: /[\s\S]/y },
 ]
 
-function matchAt(
-  sql: string,
-  pos: number,
-): { rule: Rule; match: RegExpExecArray } {
+function matchAt(sql: string, pos: number): { rule: Rule; match: RegExpExecArray } {
   for (const rule of RULES) {
     rule.pattern.lastIndex = pos
     const match = rule.pattern.exec(sql)
@@ -94,12 +91,7 @@ function matchAt(
   throw new Error("unreachable: the last rule matches any character")
 }
 
-function toToken(
-  rule: Rule,
-  match: RegExpExecArray,
-  text: string,
-  start: number,
-): Token | null {
+function toToken(rule: Rule, match: RegExpExecArray, text: string, start: number): Token | null {
   const type = rule.type ?? PUNCTUATION[text]
   if (!type) return null
 
@@ -137,8 +129,6 @@ function cutAtComment(op: string): string {
 }
 
 export const isWord = (token: Token | undefined, ...keywords: string[]) =>
-  token?.type === "word" &&
-  (keywords.length === 0 || keywords.includes(token.upper))
+  token?.type === "word" && (keywords.length === 0 || keywords.includes(token.upper))
 
-export const isIdentifier = (token: Token | undefined) =>
-  token?.type === "word" || token?.type === "quoted"
+export const isIdentifier = (token: Token | undefined) => token?.type === "word" || token?.type === "quoted"

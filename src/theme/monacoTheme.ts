@@ -6,7 +6,10 @@ const bare = (hex: string) => hex.replace("#", "")
 
 // Monaco takes hex colors with an optional alpha byte appended
 const alpha = (hex: string, opacity: number) =>
-  hex + Math.round(opacity * 255).toString(16).padStart(2, "0")
+  hex +
+  Math.round(opacity * 255)
+    .toString(16)
+    .padStart(2, "0")
 
 export function monacoTheme(tokens: ThemeTokens, syntax: SyntaxColors): editor.IStandaloneThemeData {
   return {

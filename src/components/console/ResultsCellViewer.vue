@@ -27,9 +27,7 @@ const text = ref("")
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
 
 const error = computed(() => validateCellText(props.typeName, text.value))
-const canSave = computed(
-  () => props.readOnly === null && error.value === null && text.value !== props.initialText,
-)
+const canSave = computed(() => props.readOnly === null && error.value === null && text.value !== props.initialText)
 
 // The container only exists while the modal is open, so the editor follows it.
 // The theme is global in Monaco and already set by the query editor on this page.
@@ -69,9 +67,7 @@ function save() {
       <div flex items-center gap-3 text-xs font-mono>
         <span text-pf-faint>{{ typeName }}</span>
         <span v-if="isNull" text-pf-dim>NULL</span>
-        <span v-if="readOnly" flex items-center gap-1 text-pf-faint>
-          <span i-lucide-lock></span>{{ readOnly }}
-        </span>
+        <span v-if="readOnly" flex items-center gap-1 text-pf-faint> <span i-lucide-lock></span>{{ readOnly }} </span>
         <span v-else-if="error" text-red-400>{{ error }}</span>
       </div>
       <div ref="container" h="[60vh]" border border-solid border-pf-edge rounded-lg overflow-hidden></div>
@@ -89,13 +85,7 @@ function save() {
         Set NULL
       </Button>
       <Button variant="secondary" @click="emit('close')">Close</Button>
-      <Button
-        v-if="readOnly === null"
-        variant="primary"
-        icon="i-lucide-check"
-        :disabled="!canSave"
-        @click="save"
-      >
+      <Button v-if="readOnly === null" variant="primary" icon="i-lucide-check" :disabled="!canSave" @click="save">
         Save
       </Button>
     </template>

@@ -90,12 +90,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onClickOutside))
               <span v-if="opt.color" class="select-dot" :style="{ background: opt.color }" />
               {{ opt.label }}
             </span>
-            <div
-              v-if="opt.value === modelValue"
-              i-lucide-check
-              text-emerald-400
-              text-xs
-            ></div>
+            <div v-if="opt.value === modelValue" i-lucide-check text-emerald-400 text-xs></div>
           </button>
         </template>
       </div>

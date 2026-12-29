@@ -23,7 +23,9 @@ const facts = computed(() => [
   { label: "CREATED", value: formatBackupCreated(props.backup.createdAt) },
 ])
 
-const source = computed(() => `${props.backup.connectionName} · ${props.backup.host}:${props.backup.port}/${props.backup.database}`)
+const source = computed(
+  () => `${props.backup.connectionName} · ${props.backup.host}:${props.backup.port}/${props.backup.database}`,
+)
 </script>
 
 <template>

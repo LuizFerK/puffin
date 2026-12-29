@@ -9,7 +9,11 @@ const { vimMode, updateVimMode, confirmDestructive, updateConfirmDestructive } =
 
 <template>
   <SettingsSection id="editor" title="Editor" description="How the SQL editor behaves while you type and run.">
-    <SettingsRow as="label" label="Vim mode" hint="Modal editing with :connect, :begin, :commit and :rollback commands.">
+    <SettingsRow
+      as="label"
+      label="Vim mode"
+      hint="Modal editing with :connect, :begin, :commit and :rollback commands."
+    >
       <Switch :model-value="vimMode" aria-label="Vim mode" @update:model-value="updateVimMode" />
     </SettingsRow>
     <SettingsRow

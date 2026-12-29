@@ -25,7 +25,7 @@ interface VimAdapter {
 // The accent an input method previews for each us(intl)-style dead key, and the key vim expects
 const DEAD_KEYS: Record<string, string> = {
   "\u00b4": "'",
-  "\u00a8": "\"",
+  "\u00a8": '"',
   "`": "`",
   "~": "~",
   "^": "^",
@@ -34,7 +34,7 @@ const DEAD_KEYS: Record<string, string> = {
 // The accent is sent when the composition starts, so only what combined with it is left: "á" gives
 // "a", while a bare accent or apostrophe means nothing did
 function remainingKeys(committed: string): string {
-  if ([...committed].every((c) => c in DEAD_KEYS || c === "'" || c === "\"")) return ""
+  if ([...committed].every((c) => c in DEAD_KEYS || c === "'" || c === '"')) return ""
   return committed.normalize("NFD").replace(/\p{M}/gu, "")
 }
 

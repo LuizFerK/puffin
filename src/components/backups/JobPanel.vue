@@ -90,7 +90,17 @@ watch(
       <div h-full w="1/3" bg-emerald-400 class="job-progress"></div>
     </div>
 
-    <div v-if="job.error" shrink-0 flex flex-col px-3.5 py-3 border-b border-pf-line class="bg-[rgba(248,113,113,0.05)]">
+    <div
+      v-if="job.error"
+      shrink-0
+      flex
+      flex-col
+      px-3.5
+      py-3
+      border-b
+      border-pf-line
+      class="bg-[rgba(248,113,113,0.05)]"
+    >
       <PgErrorMessage :error="job.error" />
     </div>
 
@@ -108,11 +118,19 @@ watch(
 }
 
 @keyframes job-progress {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(300%); }
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .job-progress { animation: none; width: 100%; opacity: 0.4; }
+  .job-progress {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
 }
 </style>

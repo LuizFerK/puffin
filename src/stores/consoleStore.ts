@@ -36,12 +36,18 @@ function parseWorkspace(value: unknown): Workspace {
   if (version !== 1 || !Array.isArray(open) || !Array.isArray(closed)) throw invalid()
   const ids = new Set<string>()
   for (const draft of [...open, ...closed]) {
-    if (!draft || typeof draft.id !== "string" || !draft.id || ids.has(draft.id) ||
-        typeof draft.queryText !== "string" ||
-        (draft.number !== undefined && !(Number.isInteger(draft.number) && draft.number > 0)) ||
-        (draft.connectionId !== null && typeof draft.connectionId !== "string") ||
-        (draft.database != null && typeof draft.database !== "string") ||
-        (draft.savedQueryId != null && !Number.isInteger(draft.savedQueryId))) throw invalid()
+    if (
+      !draft ||
+      typeof draft.id !== "string" ||
+      !draft.id ||
+      ids.has(draft.id) ||
+      typeof draft.queryText !== "string" ||
+      (draft.number !== undefined && !(Number.isInteger(draft.number) && draft.number > 0)) ||
+      (draft.connectionId !== null && typeof draft.connectionId !== "string") ||
+      (draft.database != null && typeof draft.database !== "string") ||
+      (draft.savedQueryId != null && !Number.isInteger(draft.savedQueryId))
+    )
+      throw invalid()
     ids.add(draft.id)
   }
   if (!open.some((draft) => draft.id === activeTabId)) throw invalid()
@@ -110,7 +116,19 @@ function toPgError(e: unknown): PgError {
 }
 
 // Commands whose changes an open transaction can still roll back
-const CHANGES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "COMMENT"])
+const CHANGES = new Set([
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+  "MERGE",
+  "TRUNCATE",
+  "CREATE",
+  "ALTER",
+  "DROP",
+  "GRANT",
+  "REVOKE",
+  "COMMENT",
+])
 // Commands Postgres reports a row count for, besides any that return rows
 const COUNTED = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "FETCH", "MOVE", "COPY"])
 const COMMITS = new Set(["COMMIT", "END"])
@@ -155,16 +173,24 @@ function createTab(draft: Draft) {
     const savedQueryId = ref(draft.savedQueryId)
     const connection = computed(() => connections.value.find((conn) => conn.id === connectionId.value) ?? null)
     // What every query, edit and catalog request of this tab runs against
-    const params = computed<ConnectionParams | null>(() => connection.value && {
-      ...toConnectionParams(connection.value), database: database.value ?? connection.value.database,
-    })
-    const schema = computed(() => (params.value && schemas.get(schemaKey(connectionId.value!, params.value.database))) ?? null)
+    const params = computed<ConnectionParams | null>(
+      () =>
+        connection.value && {
+          ...toConnectionParams(connection.value),
+          database: database.value ?? connection.value.database,
+        },
+    )
+    const schema = computed(
+      () => (params.value && schemas.get(schemaKey(connectionId.value!, params.value.database))) ?? null,
+    )
     const databases = computed(() => (connection.value && databaseLists.get(connection.value.id)) ?? [])
     const resultEntries = shallowRef<ResultEntry[]>([])
     // The result on screen; null shows the run in progress, its error or nothing
     const selectedResultId = ref<number | null>(null)
     const latestResultId = ref<number | null>(null)
-    const selectedResult = computed(() => resultEntries.value.find((entry) => entry.id === selectedResultId.value) ?? null)
+    const selectedResult = computed(
+      () => resultEntries.value.find((entry) => entry.id === selectedResultId.value) ?? null,
+    )
     const results = computed<QueryResult | null>({
       get: () => selectedResult.value?.result ?? null,
       // Applied cell edits write their rows back into the shown result
@@ -195,13 +221,17 @@ function createTab(draft: Draft) {
     // Logs a finished command and moves the tab to the transaction status it left the session in
     function record(entry: NewOutputEntry, after: TxStatus | undefined, committed = false) {
       const before = transaction.value
-      if (connection.value && params.value) output.target(`${connectionLabel(connection.value)} / ${params.value.database}`)
+      if (connection.value && params.value)
+        output.target(`${connectionLabel(connection.value)} / ${params.value.database}`)
       // COMMIT of a failed block is a rollback
       if (after) output.transition(before, after, committed && before === "active")
       const uncommitted = !entry.error && CHANGES.has(entry.command ?? "") && after !== undefined && after !== "idle"
       output.add(uncommitted ? { ...entry, fate: "uncommitted" } : entry)
       if (after === "failed" && before !== "failed") {
-        output.add({ kind: "event", text: "The transaction failed: every statement is rejected until it is rolled back" })
+        output.add({
+          kind: "event",
+          text: "The transaction failed: every statement is rejected until it is rolled back",
+        })
       }
       if (after) transaction.value = after
     }
@@ -210,10 +240,18 @@ function createTab(draft: Draft) {
     const edits = useResultEdits(results, params, {
       id: draft.id,
       readOnly: resultReadOnly,
-      onApplied: ({ rowCount, transaction: after, notices, error }) => record({
-        kind: "command", text: `Cell edits (${rowCount} ${rowCount === 1 ? "row" : "rows"})`, command: "UPDATE",
-        rowCount: error ? undefined : rowCount, notices, error,
-      }, after),
+      onApplied: ({ rowCount, transaction: after, notices, error }) =>
+        record(
+          {
+            kind: "command",
+            text: `Cell edits (${rowCount} ${rowCount === 1 ? "row" : "rows"})`,
+            command: "UPDATE",
+            rowCount: error ? undefined : rowCount,
+            notices,
+            error,
+          },
+          after,
+        ),
     })
     const isBusy = computed(() => isExecuting.value || isChangingTransaction.value || edits.isApplying.value)
 
@@ -235,25 +273,60 @@ function createTab(draft: Draft) {
       latestResultId.value = null
     }
     // A new target needs a new session; callers confirm first when that drops an open transaction
-    watch(params, () => {
-      clearResult()
-      closeSession(draft.id)
-      if (transaction.value !== "idle") {
-        output.transition(transaction.value, "idle", false)
-        output.add({ kind: "event", text: "Switching the target closed the session and rolled back its open transaction" })
-      }
-      transaction.value = "idle"
-    }, { flush: "sync" })
+    watch(
+      params,
+      () => {
+        clearResult()
+        closeSession(draft.id)
+        if (transaction.value !== "idle") {
+          output.transition(transaction.value, "idle", false)
+          output.add({
+            kind: "event",
+            text: "Switching the target closed the session and rolled back its open transaction",
+          })
+        }
+        transaction.value = "idle"
+      },
+      { flush: "sync" },
+    )
 
     return {
-      id: draft.id, number: draft.number, queryText, connectionId, database, savedQueryId, connection, params, schema, databases,
-      results, resultEntries, selectedResultId, selectedResult, resultReadOnly, addResult, invalidateResults,
-      queryError, isExecuting, lastRuns, isChangingTransaction, transaction, edits, isBusy, clearResult,
-      output, resultView, record,
+      id: draft.id,
+      number: draft.number,
+      queryText,
+      connectionId,
+      database,
+      savedQueryId,
+      connection,
+      params,
+      schema,
+      databases,
+      results,
+      resultEntries,
+      selectedResultId,
+      selectedResult,
+      resultReadOnly,
+      addResult,
+      invalidateResults,
+      queryError,
+      isExecuting,
+      lastRuns,
+      isChangingTransaction,
+      transaction,
+      edits,
+      isBusy,
+      clearResult,
+      output,
+      resultView,
+      record,
       dispose: () => scope.stop(),
       draft: (): Draft => ({
-        id: draft.id, number: draft.number, queryText: queryText.value,
-        connectionId: connectionId.value, database: database.value, savedQueryId: savedQueryId.value,
+        id: draft.id,
+        number: draft.number,
+        queryText: queryText.value,
+        connectionId: connectionId.value,
+        database: database.value,
+        savedQueryId: savedQueryId.value,
       }),
     }
   })!
@@ -288,8 +361,10 @@ async function flushWorkspace(): Promise<boolean> {
       while (hasUnsavedDrafts()) {
         const current = revision
         const workspace: Workspace = {
-          version: 1, activeTabId: activeTabId.value,
-          open: tabs.value.map((tab) => tab.draft()), closed: closedTabs.value,
+          version: 1,
+          activeTabId: activeTabId.value,
+          open: tabs.value.map((tab) => tab.draft()),
+          closed: closedTabs.value,
         }
         await invoke("save_console_workspace", { workspace })
         savedRevision = current
@@ -300,18 +375,25 @@ async function flushWorkspace(): Promise<boolean> {
       saveError.value = String(error)
       return false
     }
-  })().finally(() => { saving = undefined })
+  })().finally(() => {
+    saving = undefined
+  })
   return saving
 }
 
 function scheduleSave() {
   revision++
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { void flushWorkspace() }, 500)
+  saveTimer = setTimeout(() => {
+    void flushWorkspace()
+  }, 500)
 }
 
 function newDraft(
-  queryText = "", connectionId: string | null = null, database: string | null = null, savedQueryId: number | null = null,
+  queryText = "",
+  connectionId: string | null = null,
+  database: string | null = null,
+  savedQueryId: number | null = null,
 ): Draft {
   const used = [...tabs.value, ...closedTabs.value].map((draft) => draft.number)
   return { id: crypto.randomUUID(), number: Math.max(0, ...used) + 1, queryText, connectionId, database, savedQueryId }
@@ -327,10 +409,12 @@ async function startOverWorkspace() {
 
 function loadWorkspace() {
   if (tabs.value.length) return Promise.resolve()
-  return loading ??= (async () => {
+  return (loading ??= (async () => {
     loadError.value = ""
     // Read the legacy draft before loading the history/collection store.
-    const { workspace, legacyQuery } = await invoke<{ workspace: unknown; legacyQuery: string }>("load_console_workspace")
+    const { workspace, legacyQuery } = await invoke<{ workspace: unknown; legacyQuery: string }>(
+      "load_console_workspace",
+    )
     await loadConnections()
     if (workspace === null) {
       const draft = newDraft(legacyQuery, activeConnection.value?.id ?? null)
@@ -344,8 +428,13 @@ function loadWorkspace() {
       activeTabId.value = parsed.activeTabId
       closedTabs.value = parsed.closed
     }
-  })().catch((error) => { loadError.value = String(error) })
-    .finally(() => { loading = undefined })
+  })()
+    .catch((error) => {
+      loadError.value = String(error)
+    })
+    .finally(() => {
+      loading = undefined
+    }))
 }
 
 function selectTab(id: string) {
@@ -355,7 +444,9 @@ function selectTab(id: string) {
 }
 
 function openTab(
-  queryText = "", connectionId = activeConnection.value?.id ?? null, database: string | null = null,
+  queryText = "",
+  connectionId = activeConnection.value?.id ?? null,
+  database: string | null = null,
   savedQueryId: number | null = null,
 ) {
   const tab = createTab(newDraft(queryText, connectionId, database, savedQueryId))
@@ -379,7 +470,12 @@ async function openQueryInConsole(queryText: string, connectionName: string, dat
   if (loadError.value) return false
   const connectionId = findConnectionId(connectionName)
   const conn = connections.value.find((entry) => entry.id === connectionId)
-  openTab(queryText, connectionId, conn && database && database !== conn.database ? database : null, savedQueryId ?? null)
+  openTab(
+    queryText,
+    connectionId,
+    conn && database && database !== conn.database ? database : null,
+    savedQueryId ?? null,
+  )
   await flushWorkspace()
   return true // On a failed save the draft remains open in memory and the Console shows the error.
 }
@@ -436,9 +532,14 @@ function setTabSavedQuery(tab: Tab, id: number | null) {
 }
 
 function setTabConnection(tab: Tab, id: string | null, discardPending = false) {
-  if (!tabs.value.includes(tab) || tab.connectionId.value === id || tab.isBusy.value ||
-      (hasUnsavedWork(tab) && !discardPending) ||
-      (id !== null && !connectionExists(id))) return
+  if (
+    !tabs.value.includes(tab) ||
+    tab.connectionId.value === id ||
+    tab.isBusy.value ||
+    (hasUnsavedWork(tab) && !discardPending) ||
+    (id !== null && !connectionExists(id))
+  )
+    return
   tab.clearResult()
   tab.connectionId.value = id
   // Other databases belong to the previous server
@@ -450,8 +551,14 @@ function setTabDatabase(tab: Tab, database: string, discardPending = false) {
   const conn = tab.connection.value
   // The connection's own database is stored as null, like in a new tab
   const value = conn && database !== conn.database ? database : null
-  if (!tabs.value.includes(tab) || !conn || tab.database.value === value || tab.isBusy.value ||
-      (hasUnsavedWork(tab) && !discardPending)) return
+  if (
+    !tabs.value.includes(tab) ||
+    !conn ||
+    tab.database.value === value ||
+    tab.isBusy.value ||
+    (hasUnsavedWork(tab) && !discardPending)
+  )
+    return
   tab.database.value = value
   scheduleSave()
 }
@@ -540,8 +647,7 @@ const stopping = new WeakSet<Tab>()
 // Without `sql` it runs the whole editor text. With `explain`, it shows each statement's plan instead.
 async function executeQuery(tab: Tab, sql?: string | string[], discardPending = false, explain?: ExplainMode) {
   const queries = Array.isArray(sql) ? sql.filter((query) => query.trim()) : [sql || tab.queryText.value.trim()]
-  if (!tabs.value.includes(tab) || !queries[0] || tab.isBusy.value ||
-      (hasCellEdits(tab) && !discardPending)) return
+  if (!tabs.value.includes(tab) || !queries[0] || tab.isBusy.value || (hasCellEdits(tab) && !discardPending)) return
   const connection = tab.connection.value
   const params = tab.params.value
   if (!connection || !params) {
@@ -559,7 +665,7 @@ async function executeQuery(tab: Tab, sql?: string | string[], discardPending = 
       if (!succeeded || stopping.has(tab) || tab.params.value !== params || !tabs.value.includes(tab)) break
     }
   } finally {
-    updateRuns(tab, (run) => run.status === "pending" ? { ...run, status: "skipped" } : run)
+    updateRuns(tab, (run) => (run.status === "pending" ? { ...run, status: "skipped" } : run))
     stopping.delete(tab)
     tab.isExecuting.value = false
   }
@@ -570,12 +676,16 @@ function updateRuns(tab: Tab, update: (run: QueryRun) => QueryRun) {
 }
 
 function setRunStatus(tab: Tab, { id, sql }: QueryRun, status: QueryRun["status"], error?: string) {
-  updateRuns(tab, (run) => run.id === id ? { id, sql, status, ...(error === undefined ? {} : { error }) } : run)
+  updateRuns(tab, (run) => (run.id === id ? { id, sql, status, ...(error === undefined ? {} : { error }) } : run))
 }
 
 // Runs one statement and shows its outcome; true when it succeeded
 async function runStatement(
-  tab: Tab, run: QueryRun, connection: Connection, params: ConnectionParams, explain?: ExplainMode,
+  tab: Tab,
+  run: QueryRun,
+  connection: Connection,
+  params: ConnectionParams,
+  explain?: ExplainMode,
 ) {
   tab.clearResult()
   const prepared = prepareStatement(run.sql, explain)
@@ -588,7 +698,7 @@ async function runStatement(
   const query = prepared.sql
   // A typed EXPLAIN ANALYZE runs its statement for real, so it counts as that statement: a DELETE it
   // runs inside a transaction is an uncommitted change, and a CREATE TABLE AS changes the schema
-  const ran = prepared.rollBack ? query : analyzedStatement(query) ?? query
+  const ran = prepared.rollBack ? query : (analyzedStatement(query) ?? query)
   const command = statementCommand(ran)
   setRunStatus(tab, run, "running")
   try {
@@ -597,25 +707,41 @@ async function runStatement(
     // statement it measured: its EXPLAIN ANALYZE is only rolled back by the action, so running it again
     // from the history would apply what it changes.
     const entry = {
-      connectionName: connectionLabel(connection), database: params.database, timestamp: Date.now(),
+      connectionName: connectionLabel(connection),
+      database: params.database,
+      timestamp: Date.now(),
       code: explain && !prepared.rollBack ? query : run.sql,
     }
     void addHistoryQuery(entry).catch((e) => console.warn("Failed to save query history", e))
     const { transaction, notices, ...result } = await invoke<QueryResult & Settled>(
-      prepared.rollBack ? "explain_analyze" : "execute_query", { sessionId: tab.id, connection: params, sql: query },
+      prepared.rollBack ? "explain_analyze" : "execute_query",
+      { sessionId: tab.id, connection: params, sql: query },
     )
     setRunStatus(tab, run, "succeeded")
     if (tab.params.value === params) {
       tab.addResult({
-        sql: query, params, target: `${connectionLabel(connection)} / ${params.database}`, at: Date.now(), result,
+        sql: query,
+        params,
+        target: `${connectionLabel(connection)} / ${params.database}`,
+        at: Date.now(),
+        result,
         rolledBack: prepared.rollBack,
       })
-      tab.record({
-        kind: "command", text: query, sql: query, command, notices, elapsedMs: result.elapsed_ms,
-        rowCount: result.columns?.length || COUNTED.has(command) ? result.row_count : undefined,
-        // A command without a result set returns no rows but still reports how many it changed
-        shownRows: result.columns?.length && result.rows.length < result.row_count ? result.rows.length : undefined,
-      }, transaction, COMMITS.has(command))
+      tab.record(
+        {
+          kind: "command",
+          text: query,
+          sql: query,
+          command,
+          notices,
+          elapsedMs: result.elapsed_ms,
+          rowCount: result.columns?.length || COUNTED.has(command) ? result.row_count : undefined,
+          // A command without a result set returns no rows but still reports how many it changed
+          shownRows: result.columns?.length && result.rows.length < result.row_count ? result.rows.length : undefined,
+        },
+        transaction,
+        COMMITS.has(command),
+      )
       // The schema is read over another connection, which only sees DDL once it commits
       if ((changesSchema(ran) || COMMITS.has(command)) && transaction === "idle") refreshSchema(connection, params)
     }
@@ -638,16 +764,22 @@ function refreshSchema(connection: Connection, params: ConnectionParams) {
 
 function beginTransaction(tab: Tab) {
   if (hasOpenTransaction(tab)) return
-  return changeTransaction(tab, "BEGIN", (params) => invoke("begin_transaction", { sessionId: tab.id, connection: params }))
+  return changeTransaction(tab, "BEGIN", (params) =>
+    invoke("begin_transaction", { sessionId: tab.id, connection: params }),
+  )
 }
 
 function endTransaction(tab: Tab, commit: boolean) {
   if (!hasOpenTransaction(tab)) return
-  return changeTransaction(tab, commit ? "COMMIT" : "ROLLBACK", () => invoke("end_transaction", { sessionId: tab.id, commit }))
+  return changeTransaction(tab, commit ? "COMMIT" : "ROLLBACK", () =>
+    invoke("end_transaction", { sessionId: tab.id, commit }),
+  )
 }
 
 async function changeTransaction(
-  tab: Tab, command: "BEGIN" | "COMMIT" | "ROLLBACK", request: (params: ConnectionParams) => Promise<Settled>,
+  tab: Tab,
+  command: "BEGIN" | "COMMIT" | "ROLLBACK",
+  request: (params: ConnectionParams) => Promise<Settled>,
 ) {
   const connection = tab.connection.value
   const params = tab.params.value
@@ -673,8 +805,12 @@ async function changeTransaction(
 // Moves the result area to one of the tab's kept results, or to none. Pending cell edits belong to the
 // shown result, so moving to another one discards them. False when the tab can't move now.
 function showResult(tab: Tab, id: number | null, discardPending: boolean) {
-  if (!tabs.value.includes(tab) || tab.edits.isApplying.value ||
-      (id !== null && !tab.resultEntries.value.some((entry) => entry.id === id))) return false
+  if (
+    !tabs.value.includes(tab) ||
+    tab.edits.isApplying.value ||
+    (id !== null && !tab.resultEntries.value.some((entry) => entry.id === id))
+  )
+    return false
   if (tab.selectedResultId.value === id) return true
   if (hasCellEdits(tab) && !discardPending) return false
   tab.edits.discardAll()
@@ -691,7 +827,8 @@ function setResultPinned(tab: Tab, id: number, pinned: boolean) {
   const entries = tab.resultEntries.value
   if (!tabs.value.includes(tab) || !entries.some((entry) => entry.id === id && entry.pinned !== pinned)) return
   tab.resultEntries.value = pruneResults(
-    entries.map((entry) => (entry.id === id ? { ...entry, pinned } : entry)), tab.selectedResultId.value,
+    entries.map((entry) => (entry.id === id ? { ...entry, pinned } : entry)),
+    tab.selectedResultId.value,
   )
 }
 
@@ -716,9 +853,36 @@ export type ConsoleTab = Tab
 
 export function useConsoleStore() {
   return {
-    tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, startOverWorkspace, hasUnsavedDrafts, flushWorkspace,
-    selectTab, openTab, openQueryInConsole, closeTab, restoreTab, clearClosedTabs, setQueryText, setTabSavedQuery, setTabConnection,
-    setTabDatabase, resolveConnectTarget, executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits,
-    hasOpenTransaction, hasOpenTransactions, selectResult, setResultPinned, closeResult,
+    tabs,
+    closedTabs,
+    activeTab,
+    loadError,
+    saveError,
+    loadWorkspace,
+    startOverWorkspace,
+    hasUnsavedDrafts,
+    flushWorkspace,
+    selectTab,
+    openTab,
+    openQueryInConsole,
+    closeTab,
+    restoreTab,
+    clearClosedTabs,
+    setQueryText,
+    setTabSavedQuery,
+    setTabConnection,
+    setTabDatabase,
+    resolveConnectTarget,
+    executeQuery,
+    beginTransaction,
+    endTransaction,
+    cancelQuery,
+    loadCatalog,
+    hasCellEdits,
+    hasOpenTransaction,
+    hasOpenTransactions,
+    selectResult,
+    setResultPinned,
+    closeResult,
   }
 }

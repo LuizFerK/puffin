@@ -34,15 +34,10 @@ async function persist() {
 
 // --- Public API ---
 
-const activeConnection = computed(
-  () =>
-    connections.value.find((c) => c.id === activeConnectionId.value) ?? null,
-)
+const activeConnection = computed(() => connections.value.find((c) => c.id === activeConnectionId.value) ?? null)
 
 // Keyed by position in the saved list, so a connection keeps its color on every screen
-const connectionColors = computed(
-  () => new Map(connections.value.map((c, i) => [c.id, connectionColor(i)])),
-)
+const connectionColors = computed(() => new Map(connections.value.map((c, i) => [c.id, connectionColor(i)])))
 
 const colorOf = (conn: Connection) => connectionColors.value.get(conn.id)!
 
@@ -50,8 +45,7 @@ const groupedConnections = computed(() => {
   const groups: Record<string, Connection[]> = {}
 
   connections.value.forEach((conn) => {
-    const groupName =
-      conn.group && conn.group.trim() !== "" ? conn.group : "Ungrouped"
+    const groupName = conn.group && conn.group.trim() !== "" ? conn.group : "Ungrouped"
     if (!groups[groupName]) {
       groups[groupName] = []
     }
@@ -73,7 +67,9 @@ let loading: Promise<void> | undefined
 
 function loadConnections() {
   if (loaded.value) return Promise.resolve()
-  return loading ??= readConnections().finally(() => { loading = undefined })
+  return (loading ??= readConnections().finally(() => {
+    loading = undefined
+  }))
 }
 
 async function readConnections() {

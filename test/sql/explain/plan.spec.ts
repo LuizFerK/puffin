@@ -125,9 +125,7 @@ describe("titles", () => {
     expect(nodeTitle(raw)).toBe('Index Scan Backward using "Users_pkey" on "Users" u')
     expect(nodeTitle({ "Node Type": "Values Scan", Alias: "*VALUES*" })).toBe('Values Scan on "*VALUES*"')
     expect(nodeTitle({ "Node Type": "Hash Join", "Join Type": "Right Anti" })).toBe("Hash Right Anti Join")
-    expect(nodeTitle({ "Node Type": "Aggregate", Strategy: "Mixed", "Partial Mode": "Simple" })).toBe(
-      "MixedAggregate",
-    )
+    expect(nodeTitle({ "Node Type": "Aggregate", Strategy: "Mixed", "Partial Mode": "Simple" })).toBe("MixedAggregate")
     expect(nodeTitle({ "Node Type": "SetOp", Strategy: "Hashed" })).toBe("HashSetOp")
   })
 })

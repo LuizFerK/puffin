@@ -83,9 +83,7 @@ describe("tokenize", () => {
   })
 
   it("keeps comments as tokens, line comments are never closed", () => {
-    expect(
-      tokenize("a -- note\nb /* c */ d").map((t) => [t.type, t.closed]),
-    ).toEqual([
+    expect(tokenize("a -- note\nb /* c */ d").map((t) => [t.type, t.closed])).toEqual([
       ["word", true],
       ["comment", false],
       ["word", true],

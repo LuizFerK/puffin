@@ -6,15 +6,7 @@ import { buildStructure, levelTokens, splitStatements } from "./statement"
 import { analyzedStatement } from "../explain/rewrite"
 import { isWord, type Token } from "./tokenizer"
 
-export type ItemKind =
-  | "keyword"
-  | "table"
-  | "view"
-  | "cte"
-  | "schema"
-  | "column"
-  | "alias"
-  | "function"
+export type ItemKind = "keyword" | "table" | "view" | "cte" | "schema" | "column" | "alias" | "function"
 
 export interface CompletionItem {
   label: string
@@ -50,40 +42,32 @@ const RANK = {
   keyword: 8,
 }
 
-const sortText = (rank: number, label: string) =>
-  `${rank}_${label.toLowerCase()}`
+const sortText = (rank: number, label: string) => `${rank}_${label.toLowerCase()}`
 
 const SIMPLE_IDENTIFIER = /^[a-z_][a-z0-9_$]*$/
 
 /** Double-quotes identifiers Postgres would otherwise fold to lowercase or reject. */
 export function quoteIdentifier(name: string): string {
-  if (SIMPLE_IDENTIFIER.test(name) && !RESERVED.has(name.toUpperCase()))
-    return name
+  if (SIMPLE_IDENTIFIER.test(name) && !RESERVED.has(name.toUpperCase())) return name
   return `"${name.replace(/"/g, '""')}"`
 }
 
 /** Keywords follow the case the user is typing in; uppercase by default. */
 const keywordCase = (word: string) =>
-  word && word === word.toLowerCase()
-    ? (k: string) => k.toLowerCase()
-    : (k: string) => k
+  word && word === word.toLowerCase() ? (k: string) => k.toLowerCase() : (k: string) => k
 
 const qualifierOf = (entry: ScopeEntry) => entry.ref.alias ?? entry.ref.name
 
 function columnItems(entries: ScopeEntry[]): CompletionItem[] {
   const counts = new Map<string, number>()
   for (const e of entries.filter((e) => e.depth === 0)) {
-    for (const c of new Set(e.columns.map((c) => c.name)))
-      counts.set(c, (counts.get(c) ?? 0) + 1)
+    for (const c of new Set(e.columns.map((c) => c.name))) counts.set(c, (counts.get(c) ?? 0) + 1)
   }
 
   return entries.flatMap((entry) =>
     entry.columns.map((column) => {
       const qualifier = qualifierOf(entry)
-      const ambiguous =
-        entry.depth === 0 &&
-        (counts.get(column.name) ?? 0) > 1 &&
-        qualifier !== ""
+      const ambiguous = entry.depth === 0 && (counts.get(column.name) ?? 0) > 1 && qualifier !== ""
       const name = quoteIdentifier(column.name)
       return {
         label: column.name,
@@ -92,10 +76,7 @@ function columnItems(entries: ScopeEntry[]): CompletionItem[] {
         filterText: ambiguous ? column.name : undefined,
         detail: column.data_type || undefined,
         description: qualifier || undefined,
-        sortText: sortText(
-          entry.depth === 0 ? RANK.column : RANK.outerColumn,
-          column.name,
-        ),
+        sortText: sortText(entry.depth === 0 ? RANK.column : RANK.outerColumn, column.name),
       }
     }),
   )
@@ -164,14 +145,9 @@ function tableItems(db: DatabaseSchema | null, scope: Scope): CompletionItem[] {
   return db ? [...ctes, ...databaseItems(db)] : ctes
 }
 
-function schemaTableItems(
-  db: DatabaseSchema | null,
-  schema: string,
-): CompletionItem[] {
+function schemaTableItems(db: DatabaseSchema | null, schema: string): CompletionItem[] {
   if (!db) return []
-  return db.tables
-    .filter((t) => sameIdentifier(t.schema, schema, false))
-    .map((t) => tableItem(t, false))
+  return db.tables.filter((t) => sameIdentifier(t.schema, schema, false)).map((t) => tableItem(t, false))
 }
 
 const FUNCTION_ITEMS: CompletionItem[] = FUNCTIONS.map((name) => ({
@@ -183,10 +159,7 @@ const FUNCTION_ITEMS: CompletionItem[] = FUNCTIONS.map((name) => ({
   sortText: sortText(RANK.function, name),
 }))
 
-function keywordItems(
-  keywords: readonly string[],
-  word: string,
-): CompletionItem[] {
+function keywordItems(keywords: readonly string[], word: string): CompletionItem[] {
   const toCase = keywordCase(word)
   return keywords.map((k) => ({
     label: toCase(k),
@@ -196,12 +169,7 @@ function keywordItems(
   }))
 }
 
-function itemsFor(
-  suggestion: Suggestion,
-  db: DatabaseSchema | null,
-  scope: Scope,
-  word: string,
-): CompletionItem[] {
+function itemsFor(suggestion: Suggestion, db: DatabaseSchema | null, scope: Scope, word: string): CompletionItem[] {
   switch (suggestion.type) {
     case "keyword":
       return keywordItems(suggestion.keywords, word)
@@ -232,15 +200,9 @@ function dedupe(items: CompletionItem[]): CompletionItem[] {
  * Completion items for the cursor at `offset` in the editor content `sql`.
  * Items aren't filtered by the word being typed; the editor does fuzzy matching.
  */
-export function getCompletions(
-  sql: string,
-  offset: number,
-  db: DatabaseSchema | null,
-): CompletionResult {
+export function getCompletions(sql: string, offset: number, db: DatabaseSchema | null): CompletionResult {
   const context = analyze(sql, offset, db)
-  const items = context.suggestions.flatMap((s) =>
-    itemsFor(s, db, context.scope, context.word),
-  )
+  const items = context.suggestions.flatMap((s) => itemsFor(s, db, context.scope, context.word))
   return {
     items: dedupe(items),
     replaceStart: context.replaceStart,
@@ -252,16 +214,14 @@ export function getCompletions(
 const SCHEMA_CHANGING = ["CREATE", "ALTER", "DROP", "GRANT", "REVOKE"]
 
 /** Whether running `sql` can change which tables and columns completion should offer. */
-export const changesSchema = (sql: string) =>
-  splitStatements(sql).some((s) => isWord(s.tokens[0], ...SCHEMA_CHANGING))
+export const changesSchema = (sql: string) => splitStatements(sql).some((s) => isWord(s.tokens[0], ...SCHEMA_CHANGING))
 
 export type DestructiveStatement = "UPDATE" | "DELETE" | "TRUNCATE"
 
 const MAIN_VERBS = ["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"]
 
 // The token naming what a statement level does, past a WITH and its CTE list
-const verbOf = (level: Token[]) =>
-  isWord(level[0], "WITH") ? level.find((t) => isWord(t, ...MAIN_VERBS)) : level[0]
+const verbOf = (level: Token[]) => (isWord(level[0], "WITH") ? level.find((t) => isWord(t, ...MAIN_VERBS)) : level[0])
 
 /** The command `sql` runs, named like Postgres' command tags: "SELECT", "UPDATE", "CREATE"… */
 export function statementCommand(sql: string): string {

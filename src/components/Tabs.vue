@@ -77,7 +77,12 @@ function onMiddleUp(item: T) {
 function onKeydown(e: KeyboardEvent, index: number) {
   const tabs = [...(list.value?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
   const last = tabs.length - 1
-  const target = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, Home: 0, End: last }[e.key]
+  const target = {
+    ArrowRight: index === last ? 0 : index + 1,
+    ArrowLeft: index === 0 ? last : index - 1,
+    Home: 0,
+    End: last,
+  }[e.key]
   if (target !== undefined) {
     e.preventDefault()
     tabs[target]?.focus()
@@ -100,7 +105,12 @@ function onKeydown(e: KeyboardEvent, index: number) {
         @mouseup.middle="onMiddleUp(item)"
       >
         <button
-          type="button" role="tab" flex items-center h-full cursor-pointer
+          type="button"
+          role="tab"
+          flex
+          items-center
+          h-full
+          cursor-pointer
           :class="md ? 'gap-2' : 'gap-[7px]'"
           :aria-selected="item.id === active"
           :tabindex="item.id === focusableId ? 0 : -1"
@@ -113,7 +123,8 @@ function onKeydown(e: KeyboardEvent, index: number) {
         <!-- Out of the Tab order: Delete closes the focused tab -->
         <button
           v-if="item.closable"
-          type="button" tabindex="-1"
+          type="button"
+          tabindex="-1"
           class="grid place-items-center p-0.5 rounded text-pf-faint hover:text-pf-strong hover:bg-pf-overlay/8 cursor-pointer disabled:opacity-0!"
           :class="item.id === active ? '' : 'opacity-0 group-hover:opacity-100'"
           :aria-label="item.closeLabel ?? 'Close tab'"

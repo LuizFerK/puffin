@@ -27,7 +27,12 @@ const TIME_TONE = { none: "text-pf-title", low: "text-[#FCD34D]", medium: "text-
 
 function timeCards(node: PlanNode, hot: boolean): Card[] {
   if (node.exclusiveTime === null || node.neverExecuted) return []
-  const self = { label: "Self time", value: formatDuration(node.exclusiveTime), title: formatMs(node.exclusiveTime), tone: hot ? TIME_TONE.high : TIME_TONE[timeSeverity(node.share)] }
+  const self = {
+    label: "Self time",
+    value: formatDuration(node.exclusiveTime),
+    title: formatMs(node.exclusiveTime),
+    tone: hot ? TIME_TONE.high : TIME_TONE[timeSeverity(node.share)],
+  }
   const share = node.share === null ? [] : [{ label: "Share of total", value: formatShare(node.share) }]
   return [self, ...share]
 }
@@ -37,16 +42,33 @@ function bufferCards(node: PlanNode): Card[] {
   if (!own) return []
   const read = own.sharedRead ? ` · ${formatRows(own.sharedRead)} read` : ""
   const value = `${formatRows(own.sharedHit)} hit${read}`
-  return [{ label: "Buffers", value, title: `Own: ${formatBuffers(own)}\nWith children: ${formatBuffers(node.buffers!)}` }]
+  return [
+    { label: "Buffers", value, title: `Own: ${formatBuffers(own)}\nWith children: ${formatBuffers(node.buffers!)}` },
+  ]
 }
 
 function fillerCards(node: PlanNode): Card[] {
-  const inclusive = node.inclusiveTime === null || node.neverExecuted ? [] : [{ label: "With children", value: formatDuration(node.inclusiveTime), title: formatMs(node.inclusiveTime) }]
-  const rows = node.actual && !node.neverExecuted
-    ? [{ label: "Rows · actual / est.", value: `${formatRows(node.actual.rows)} / ${formatRows(node.estimate.rows)}` }]
-    : [{ label: "Est. rows", value: formatRows(node.estimate.rows) }]
+  const inclusive =
+    node.inclusiveTime === null || node.neverExecuted
+      ? []
+      : [{ label: "With children", value: formatDuration(node.inclusiveTime), title: formatMs(node.inclusiveTime) }]
+  const rows =
+    node.actual && !node.neverExecuted
+      ? [
+          {
+            label: "Rows · actual / est.",
+            value: `${formatRows(node.actual.rows)} / ${formatRows(node.estimate.rows)}`,
+          },
+        ]
+      : [{ label: "Est. rows", value: formatRows(node.estimate.rows) }]
   const loops = node.actual && !node.neverExecuted ? [{ label: "Loops", value: formatRows(node.actual.loops) }] : []
-  const cost = [{ label: "Est. cost", value: node.estimate.totalCost.toFixed(2), title: `Startup ${node.estimate.startupCost.toFixed(2)}` }]
+  const cost = [
+    {
+      label: "Est. cost",
+      value: node.estimate.totalCost.toFixed(2),
+      title: `Startup ${node.estimate.startupCost.toFixed(2)}`,
+    },
+  ]
   return [...inclusive, ...rows, ...loops, ...cost]
 }
 
@@ -54,7 +76,9 @@ function fillerCards(node: PlanNode): Card[] {
 const cards = computed<Card[]>(() =>
   [
     ...timeCards(props.node, props.hot),
-    ...removedRows(props.node).filter(({ rows }) => rows > 0).map(({ label, rows }) => ({ label, value: formatRows(rows) })),
+    ...removedRows(props.node)
+      .filter(({ rows }) => rows > 0)
+      .map(({ label, rows }) => ({ label, value: formatRows(rows) })),
     ...bufferCards(props.node),
     ...fillerCards(props.node),
   ].slice(0, 4),
@@ -84,12 +108,21 @@ const warning = computed(() => misestimateWarning(props.node))
 
     <template v-for="condition in conditions(node)" :key="condition.label">
       <div mt-3.5 text="[10.5px] pf-label" tracking="[0.06em]" uppercase>{{ condition.label }}</div>
-      <div mt-1.5 p-2.5 rounded-md bg-pf-well text="pf-text [11.5px]" leading="[1.6]" break-words>{{ condition.value }}</div>
+      <div mt-1.5 p-2.5 rounded-md bg-pf-well text="pf-text [11.5px]" leading="[1.6]" break-words>
+        {{ condition.value }}
+      </div>
     </template>
 
     <div
       v-if="warning"
-      mt-3.5 flex gap-2 p-2.5 rounded-md border text="[#FCD34D] [11.5px]" leading="[1.55]"
+      mt-3.5
+      flex
+      gap-2
+      p-2.5
+      rounded-md
+      border
+      text="[#FCD34D] [11.5px]"
+      leading="[1.55]"
       class="bg-amber-400/6 border-amber-400/20"
     >
       <div i-lucide-triangle-alert shrink-0 mt-0.5 text-sm></div>

@@ -24,15 +24,13 @@ const MODES = [
   {
     value: "replace",
     label: "Replace objects",
-    description:
-      "Drops and recreates every object in the backup. Objects that are not in the backup stay untouched.",
+    description: "Drops and recreates every object in the backup. Objects that are not in the backup stay untouched.",
     icon: "i-lucide-replace",
   },
   {
     value: "recreate",
     label: "Recreate database",
-    description:
-      "Drops the whole database, disconnecting every open session, and restores into a fresh one.",
+    description: "Drops the whole database, disconnecting every open session, and restores into a fresh one.",
     icon: "i-lucide-database-zap",
   },
 ] satisfies { value: RestoreMode; label: string; description: string; icon: string }[]
@@ -120,31 +118,17 @@ function stepClass(i: number) {
           <span text-gray-200 font-medium>{{ backup.connectionName }}</span>
           from {{ formatDateTime(backup.createdAt) }} be restored?
         </p>
-        <ConnectionPicker
-          v-model="targetId"
-          :connections="connections"
-          :source-id="backup.connectionId"
-        />
+        <ConnectionPicker v-model="targetId" :connections="connections" :source-id="backup.connectionId" />
         <p v-if="isSource" text-xs text-amber-400>
-          This is the connection the backup was taken from. Anything changed since then will be
-          lost.
+          This is the connection the backup was taken from. Anything changed since then will be lost.
         </p>
       </div>
 
       <!-- Step 2: mode -->
       <div v-else-if="step === 1" flex flex-col gap-2>
         <p text-gray-400 mb-1>How should the target database be overwritten?</p>
-        <SelectableCard
-          v-for="m in MODES"
-          :key="m.value"
-          :selected="mode === m"
-          @click="mode = m"
-        >
-          <div
-            :class="[m.icon, mode === m ? 'text-emerald-400' : 'text-gray-600']"
-            mt-0.5
-            shrink-0
-          ></div>
+        <SelectableCard v-for="m in MODES" :key="m.value" :selected="mode === m" @click="mode = m">
+          <div :class="[m.icon, mode === m ? 'text-emerald-400' : 'text-gray-600']" mt-0.5 shrink-0></div>
           <div flex flex-col gap-0.5>
             <span text-gray-200>{{ m.label }}</span>
             <span text-xs text-gray-500>{{ m.description }}</span>
@@ -190,8 +174,7 @@ function stepClass(i: number) {
           >
             <template #label>
               <span text-xs font-normal>
-                Type <span font-mono font-semibold text-gray-200>{{ targetLabel }}</span> to
-                confirm
+                Type <span font-mono font-semibold text-gray-200>{{ targetLabel }}</span> to confirm
               </span>
             </template>
           </FormInput>
@@ -201,22 +184,11 @@ function stepClass(i: number) {
 
     <template #footer>
       <Button variant="secondary" @click="back">{{ step === 0 ? "Cancel" : "Back" }}</Button>
-      <Button
-        v-if="!isLastStep"
-        variant="primary"
-        :disabled="!canAdvance"
-        @click="next"
-      >
+      <Button v-if="!isLastStep" variant="primary" :disabled="!canAdvance" @click="next">
         Next
         <div i-lucide-chevron-right></div>
       </Button>
-      <Button
-        v-else
-        variant="danger"
-        icon="i-lucide-archive-restore"
-        :disabled="!canRestore"
-        @click="confirm"
-      >
+      <Button v-else variant="danger" icon="i-lucide-archive-restore" :disabled="!canRestore" @click="confirm">
         Restore
       </Button>
     </template>

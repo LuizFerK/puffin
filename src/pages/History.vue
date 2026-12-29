@@ -133,7 +133,13 @@ async function confirmClear() {
         </button>
       </PageHeader>
 
-      <FilterChips v-if="filterOptions.length > 2" :model-value="activeFilter" @update:model-value="connectionFilter = $event" :options="filterOptions" mt="[20px]" />
+      <FilterChips
+        v-if="filterOptions.length > 2"
+        :model-value="activeFilter"
+        @update:model-value="connectionFilter = $event"
+        :options="filterOptions"
+        mt="[20px]"
+      />
 
       <div v-if="groups.length === 0" flex flex-col items-center gap="[6px]" mt="[64px]" text-center>
         <span
@@ -145,7 +151,11 @@ async function confirmClear() {
         ></span>
         <span text-pf-soft>{{ historyQueries.length > 0 ? "No query matches" : "No query history yet" }}</span>
         <span text-pf-faint text="[11.5px]">
-          {{ historyQueries.length > 0 ? "Try another SQL fragment or connection." : "Queries you run in the console show up here." }}
+          {{
+            historyQueries.length > 0
+              ? "Try another SQL fragment or connection."
+              : "Queries you run in the console show up here."
+          }}
         </span>
       </div>
 
@@ -158,11 +168,7 @@ async function confirmClear() {
       />
     </div>
 
-    <Modal
-      :open="isDeleteModalOpen"
-      title="Delete History Entry"
-      @close="isDeleteModalOpen = false"
-    >
+    <Modal :open="isDeleteModalOpen" title="Delete History Entry" @close="isDeleteModalOpen = false">
       <p text-sm text-gray-400>
         Are you sure you want to remove this query from history? This action cannot be undone.
       </p>
@@ -172,11 +178,7 @@ async function confirmClear() {
       </template>
     </Modal>
 
-    <Modal
-      :open="isClearModalOpen"
-      title="Clear History"
-      @close="isClearModalOpen = false"
-    >
+    <Modal :open="isClearModalOpen" title="Clear History" @close="isClearModalOpen = false">
       <p text-sm text-gray-400>
         Are you sure you want to clear all
         <span font-semibold text-gray-200>{{ historyQueries.length }} queries</span>

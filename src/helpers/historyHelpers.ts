@@ -35,7 +35,10 @@ export const clockTime = (timestamp: number) =>
 
 /** The SQL on a single line without its leading comments, for rows that truncate it. */
 export const oneLine = (sql: string) =>
-  sql.replace(/^(\s*(--[^\n]*|\/\*[\s\S]*?\*\/))+/, "").trim().replace(/\s+/g, " ")
+  sql
+    .replace(/^(\s*(--[^\n]*|\/\*[\s\S]*?\*\/))+/, "")
+    .trim()
+    .replace(/\s+/g, " ")
 
 /** A saved query's `YYYY-MM-DD` date as "Dec 21", or "Dec 21, 2026" with the year. */
 export function savedDate(date: string, withYear = false) {

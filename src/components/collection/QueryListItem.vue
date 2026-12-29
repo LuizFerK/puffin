@@ -33,7 +33,11 @@ const sql = computed(() => oneLine(props.query.code))
     outline-none
     transition-colors
     focus-visible:border-emerald-500
-    :class="isActive ? 'border-pf-accent-bright/35 bg-pf-accent-bright/5' : 'border-transparent bg-transparent hover:bg-pf-surface'"
+    :class="
+      isActive
+        ? 'border-pf-accent-bright/35 bg-pf-accent-bright/5'
+        : 'border-transparent bg-transparent hover:bg-pf-surface'
+    "
     title="Double-click to open in the console"
     @click="$emit('select')"
     @dblclick="$emit('open')"

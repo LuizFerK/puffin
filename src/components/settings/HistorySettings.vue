@@ -21,7 +21,11 @@ const retentionOptions = HISTORY_RETENTION_OPTIONS.map((o) => ({ value: o.value 
 </script>
 
 <template>
-  <SettingsSection id="history" title="Query history" description="Older queries are removed when either limit is reached.">
+  <SettingsSection
+    id="history"
+    title="Query history"
+    description="Older queries are removed when either limit is reached."
+  >
     <template #actions>
       <ResetButton v-if="!isHistoryDefault" @click="resetHistorySettings" />
     </template>

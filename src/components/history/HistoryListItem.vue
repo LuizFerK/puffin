@@ -24,12 +24,24 @@ const VIOLET = "bg-[rgba(192,132,252,0.12)] text-[#D8B4FE]"
 const PINK = "bg-[rgba(244,114,182,0.12)] text-[#F9A8D4]"
 
 const KEYWORD_TONES: Record<string, string> = {
-  SELECT: BLUE, WITH: BLUE, TABLE: BLUE, VALUES: BLUE, SHOW: BLUE,
-  UPDATE: AMBER, INSERT: AMBER, MERGE: AMBER, COPY: AMBER,
-  DELETE: RED, TRUNCATE: RED, DROP: RED,
-  COMMIT: GREEN, END: GREEN,
-  EXPLAIN: VIOLET, ANALYZE: VIOLET,
-  CREATE: PINK, ALTER: PINK,
+  SELECT: BLUE,
+  WITH: BLUE,
+  TABLE: BLUE,
+  VALUES: BLUE,
+  SHOW: BLUE,
+  UPDATE: AMBER,
+  INSERT: AMBER,
+  MERGE: AMBER,
+  COPY: AMBER,
+  DELETE: RED,
+  TRUNCATE: RED,
+  DROP: RED,
+  COMMIT: GREEN,
+  END: GREEN,
+  EXPLAIN: VIOLET,
+  ANALYZE: VIOLET,
+  CREATE: PINK,
+  ALTER: PINK,
 }
 
 const keyword = computed(() => leadingKeyword(props.query.code))
@@ -72,9 +84,17 @@ async function copy() {
       @dblclick="$emit('open')"
     >
       <span text-pf-label>{{ clockTime(query.timestamp) }}</span>
-      <span justify-self-start px="[7px]" py="[1px]" rounded="[4px]" text="[10.5px]" font-semibold :class="tone">{{ keyword }}</span>
+      <span justify-self-start px="[7px]" py="[1px]" rounded="[4px]" text="[10.5px]" font-semibold :class="tone">{{
+        keyword
+      }}</span>
       <span text-pf-text truncate>{{ sql }}</span>
-      <TargetChip text-pf-muted text="[11.5px]" whitespace-nowrap :connection-name="query.connectionName" :database="query.database" />
+      <TargetChip
+        text-pf-muted
+        text="[11.5px]"
+        whitespace-nowrap
+        :connection-name="query.connectionName"
+        :database="query.database"
+      />
       <span
         flex
         items-center
@@ -135,7 +155,9 @@ async function copy() {
           font-medium
           cursor-pointer
           @click.stop="$emit('open')"
-        >Open</button>
+        >
+          Open
+        </button>
       </span>
     </div>
     <div
@@ -152,7 +174,10 @@ async function copy() {
       border-pf-line
       overflow-x-auto
     >
-      <SqlHighlighter :sql="query.code.trim()" class="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[21px] [font-variant-ligatures:none]" />
+      <SqlHighlighter
+        :sql="query.code.trim()"
+        class="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[21px] [font-variant-ligatures:none]"
+      />
     </div>
   </div>
 </template>

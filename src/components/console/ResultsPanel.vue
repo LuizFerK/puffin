@@ -32,7 +32,9 @@ const showsPlan = computed(() => props.view === "results" && Boolean(plans.value
 
 const planView = ref<PlanView>("tree")
 const showDetails = ref(false)
-watch(plans, () => { planView.value = "tree" })
+watch(plans, () => {
+  planView.value = "tree"
+})
 
 const emit = defineEmits<{
   "copy-cell": [e: MouseEvent, value: unknown]
@@ -75,11 +77,7 @@ function copyPlan(e: MouseEvent) {
 
     <ResultsHeaderPendingEdits v-if="view === 'results' && results && !error" :in-transaction="inTransaction" />
 
-    <ConsoleOutput
-      v-if="view === 'output'"
-      :entries="output"
-      @append-sql="(sql) => $emit('append-sql', sql)"
-    />
+    <ConsoleOutput v-if="view === 'output'" :entries="output" @append-sql="(sql) => $emit('append-sql', sql)" />
 
     <ExplainPlan
       v-else-if="plans && results"
@@ -96,12 +94,7 @@ function copyPlan(e: MouseEvent) {
       @copy-cell="(e, val) => $emit('copy-cell', e, val)"
     />
 
-    <ResultsFallback
-      v-else
-      :results="results"
-      :error="error"
-      :isExecuting="isExecuting"
-    />
+    <ResultsFallback v-else :results="results" :error="error" :isExecuting="isExecuting" />
   </section>
 </template>
 

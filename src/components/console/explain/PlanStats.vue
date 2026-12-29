@@ -6,7 +6,12 @@ defineProps<{ cells: StatCell[] }>()
 
 <template>
   <div
-    grid gap-px shrink-0 bg-pf-line border-b border-pf-line
+    grid
+    gap-px
+    shrink-0
+    bg-pf-line
+    border-b
+    border-pf-line
     :style="{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }"
   >
     <div v-for="cell in cells" :key="cell.label" px-4 py-3 bg-pf-surface min-w-0>

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Connection, QueryResult, TxStatus } from "../../src/types"
 
 const { invoke, addHistoryQuery } = vi.hoisted(() => ({
-  invoke: vi.fn(), addHistoryQuery: vi.fn(),
+  invoke: vi.fn(),
+  addHistoryQuery: vi.fn(),
 }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("../../src/stores/queryStore", () => ({
@@ -23,7 +24,9 @@ const result = (label: string, transaction: TxStatus = "idle") =>
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
   return { promise, resolve }
 }
 
@@ -56,7 +59,9 @@ beforeEach(() => {
   // After the mock: stores from earlier tests still watch these connections and close their sessions
   connections.value = [source, target]
 })
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe("console tabs", () => {
   it("migrates the draft, persists closed drafts and restores them without changing their connection", async () => {
@@ -97,7 +102,10 @@ describe("console tabs", () => {
     // "Prod" is the label of one connection, so it wins over the other connection's bare name
     await store.openQueryInConsole("SELECT 44", "Prod")
     expect(store.activeTab.value?.connectionId.value).toBe("b")
-    connections.value = [{ ...target, group: "A" }, { ...target, id: "c", group: "B" }]
+    connections.value = [
+      { ...target, group: "A" },
+      { ...target, id: "c", group: "B" },
+    ]
     await store.openQueryInConsole("SELECT 45", "Prod")
     expect(store.activeTab.value?.connectionId.value).toBeNull()
     await store.openQueryInConsole("SELECT 46", "No connection")
@@ -113,9 +121,13 @@ describe("console tabs", () => {
     invoke.mockResolvedValueOnce(result("x"))
     await store.executeQuery(tab, "SELECT 1")
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      sessionId: tab.id, connection: expect.objectContaining({ host: "dev", database: "analytics" }), sql: "SELECT 1",
+      sessionId: tab.id,
+      connection: expect.objectContaining({ host: "dev", database: "analytics" }),
+      sql: "SELECT 1",
     })
-    expect(addHistoryQuery).toHaveBeenCalledWith(expect.objectContaining({ connectionName: "Dev", database: "analytics" }))
+    expect(addHistoryQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionName: "Dev", database: "analytics" }),
+    )
     // Edits read their target from the same params as the query
     expect(tab.params.value?.database).toBe("analytics")
     expect(tab.results.value).not.toBeNull()
@@ -228,11 +240,14 @@ describe("console tabs", () => {
     invoke.mockResolvedValueOnce({ transaction: "active", notices: [] })
     await store.beginTransaction(tab)
     expect(invoke).toHaveBeenCalledWith("begin_transaction", {
-      sessionId: tab.id, connection: expect.objectContaining({ host: "dev" }),
+      sessionId: tab.id,
+      connection: expect.objectContaining({ host: "dev" }),
     })
     expect(tab.transaction.value).toBe("active")
     expect(tab.results.value?.rows).toEqual([["kept"]])
-    invoke.mockResolvedValueOnce({ transaction: "idle", notices: [] }).mockResolvedValueOnce({ tables: [], search_path: [] })
+    invoke
+      .mockResolvedValueOnce({ transaction: "idle", notices: [] })
+      .mockResolvedValueOnce({ tables: [], search_path: [] })
     await store.endTransaction(tab, true)
     expect(invoke).toHaveBeenCalledWith("end_transaction", { sessionId: tab.id, commit: true })
     expect(invoke).toHaveBeenCalledWith("fetch_schema", expect.anything())
@@ -268,11 +283,23 @@ describe("console tabs", () => {
     await running
     expect(tab.lastRuns.value).toEqual([{ id, sql: "SELECT 1", status: "succeeded" }])
 
-    invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "idle", notices: [] })
+    invoke.mockRejectedValueOnce({
+      detail: "division by zero",
+      hint: null,
+      code: "22012",
+      transaction: "idle",
+      notices: [],
+    })
     await store.executeQuery(tab, "SELECT 1/0")
     expect(tab.lastRuns.value).toMatchObject([{ sql: "SELECT 1/0", status: "failed", error: "division by zero" }])
     expect(tab.lastRuns.value[0].id).toBeGreaterThan(id)
-    invoke.mockRejectedValueOnce({ detail: "canceling statement", hint: null, code: "57014", transaction: "idle", notices: [] })
+    invoke.mockRejectedValueOnce({
+      detail: "canceling statement",
+      hint: null,
+      code: "57014",
+      transaction: "idle",
+      notices: [],
+    })
     await store.executeQuery(tab, "SELECT pg_sleep(10)")
     expect(tab.lastRuns.value[0].status).toBe("cancelled")
   })
@@ -281,23 +308,34 @@ describe("console tabs", () => {
     const store = await importStore()
     await store.loadWorkspace()
     const tab = store.activeTab.value!
-    const ran = () => invoke.mock.calls.filter(([command]) => command === "execute_query").map(([, params]) => params.sql)
+    const ran = () =>
+      invoke.mock.calls.filter(([command]) => command === "execute_query").map(([, params]) => params.sql)
     invoke.mockResolvedValueOnce(result("one")).mockResolvedValueOnce(result("two"))
     await store.executeQuery(tab, ["SELECT 1", "  ", "SELECT 2"])
     expect(ran()).toEqual(["SELECT 1", "SELECT 2"])
     expect(tab.results.value?.rows).toEqual([["two"]])
-    expect(tab.lastRuns.value.map((run) => [run.sql, run.status]))
-      .toEqual([["SELECT 1", "succeeded"], ["SELECT 2", "succeeded"]])
+    expect(tab.lastRuns.value.map((run) => [run.sql, run.status])).toEqual([
+      ["SELECT 1", "succeeded"],
+      ["SELECT 2", "succeeded"],
+    ])
     expect(tab.isExecuting.value).toBe(false)
 
     invoke.mockClear()
-    invoke.mockResolvedValueOnce(result("a"))
-      .mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "idle", notices: [] })
+    invoke.mockResolvedValueOnce(result("a")).mockRejectedValueOnce({
+      detail: "division by zero",
+      hint: null,
+      code: "22012",
+      transaction: "idle",
+      notices: [],
+    })
     await store.executeQuery(tab, ["SELECT 'a'", "SELECT 1/0", "SELECT 'never'"])
     expect(ran()).toEqual(["SELECT 'a'", "SELECT 1/0"])
     expect(tab.queryError.value?.detail).toBe("division by zero")
-    expect(tab.lastRuns.value.map((run) => [run.sql, run.status]))
-      .toEqual([["SELECT 'a'", "succeeded"], ["SELECT 1/0", "failed"], ["SELECT 'never'", "skipped"]])
+    expect(tab.lastRuns.value.map((run) => [run.sql, run.status])).toEqual([
+      ["SELECT 'a'", "succeeded"],
+      ["SELECT 1/0", "failed"],
+      ["SELECT 'never'", "skipped"],
+    ])
   })
 
   it("stays busy between statements and stops the rest once cancelled", async () => {
@@ -330,11 +368,27 @@ describe("console tabs", () => {
     const tab = store.activeTab.value!
     const output = () => tab.output.entries.value
     const last = () => output()[output().length - 1]
-    const fates = () => output().filter((entry) => entry.fate).map((entry) => [entry.command, entry.fate])
-    const ran = (row_count: number, transaction: TxStatus, notices: unknown[] = []) =>
-      ({ columns: [], rows: [], row_count, elapsed_ms: 1, transaction, notices })
+    const fates = () =>
+      output()
+        .filter((entry) => entry.fate)
+        .map((entry) => [entry.command, entry.fate])
+    const ran = (row_count: number, transaction: TxStatus, notices: unknown[] = []) => ({
+      columns: [],
+      rows: [],
+      row_count,
+      elapsed_ms: 1,
+      transaction,
+      notices,
+    })
 
-    invoke.mockResolvedValueOnce({ columns: ["a"], rows: [["x"], ["y"]], row_count: 900, elapsed_ms: 3, transaction: "idle", notices: [] })
+    invoke.mockResolvedValueOnce({
+      columns: ["a"],
+      rows: [["x"], ["y"]],
+      row_count: 900,
+      elapsed_ms: 3,
+      transaction: "idle",
+      notices: [],
+    })
     await store.executeQuery(tab, "SELECT a FROM t")
     invoke.mockResolvedValueOnce({ transaction: "active", notices: [] })
     await store.beginTransaction(tab)
@@ -342,7 +396,11 @@ describe("console tabs", () => {
     invoke.mockResolvedValueOnce(ran(42, "active", [notice]))
     await store.executeQuery(tab, "UPDATE t SET a = 1")
     expect(output()[0]).toMatchObject({ kind: "target", text: "Dev / app" })
-    expect(output().slice(1).map((e) => [e.command, e.rowCount, e.shownRows, e.fate])).toEqual([
+    expect(
+      output()
+        .slice(1)
+        .map((e) => [e.command, e.rowCount, e.shownRows, e.fate]),
+    ).toEqual([
       ["SELECT", 900, 2, undefined],
       ["BEGIN", undefined, undefined, undefined],
       ["UPDATE", 42, undefined, "uncommitted"],
@@ -350,7 +408,13 @@ describe("console tabs", () => {
     expect(last().notices).toEqual([notice])
 
     // An error aborts the transaction, and a COMMIT of a failed block rolls it back
-    invoke.mockRejectedValueOnce({ detail: "division by zero", hint: null, code: "22012", transaction: "failed", notices: [] })
+    invoke.mockRejectedValueOnce({
+      detail: "division by zero",
+      hint: null,
+      code: "22012",
+      transaction: "failed",
+      notices: [],
+    })
     await store.executeQuery(tab, "SELECT 1/0")
     expect(fates()).toEqual([["UPDATE", "aborted"]])
     expect(last().kind).toBe("event")
@@ -361,9 +425,14 @@ describe("console tabs", () => {
     invoke.mockResolvedValueOnce(ran(0, "active")).mockResolvedValueOnce(ran(3, "active"))
     await store.executeQuery(tab, "BEGIN")
     await store.executeQuery(tab, "DELETE FROM t WHERE a = 1")
-    invoke.mockResolvedValueOnce({ transaction: "idle", notices: [] }).mockResolvedValueOnce({ tables: [], search_path: [] })
+    invoke
+      .mockResolvedValueOnce({ transaction: "idle", notices: [] })
+      .mockResolvedValueOnce({ tables: [], search_path: [] })
     await store.endTransaction(tab, true)
-    expect(fates()).toEqual([["UPDATE", "rolled back"], ["DELETE", "committed"]])
+    expect(fates()).toEqual([
+      ["UPDATE", "rolled back"],
+      ["DELETE", "committed"],
+    ])
 
     // Outside a transaction a change commits on its own and needs no mark
     invoke.mockResolvedValueOnce(ran(5, "idle"))
@@ -371,7 +440,13 @@ describe("console tabs", () => {
     expect(last()).toMatchObject({ command: "INSERT", rowCount: 5 })
     expect(last().fate).toBeUndefined()
 
-    invoke.mockRejectedValueOnce({ detail: "canceling statement due to user request", hint: null, code: "57014", transaction: "idle", notices: [] })
+    invoke.mockRejectedValueOnce({
+      detail: "canceling statement due to user request",
+      hint: null,
+      code: "57014",
+      transaction: "idle",
+      notices: [],
+    })
     await store.executeQuery(tab, "SELECT pg_sleep(10)")
     expect(last().error?.code).toBe("57014")
 
@@ -383,7 +458,11 @@ describe("console tabs", () => {
     expect(fates().pop()).toEqual(["INSERT", "rolled back"])
     invoke.mockResolvedValueOnce(ran(1, "idle"))
     await store.executeQuery(tab, "SELECT 1")
-    expect(output().filter((entry) => entry.kind === "target").map((entry) => entry.text)).toEqual(["Dev / app", "Prod / app"])
+    expect(
+      output()
+        .filter((entry) => entry.kind === "target")
+        .map((entry) => entry.text),
+    ).toEqual(["Dev / app", "Prod / app"])
 
     tab.output.clear()
     expect(output()).toEqual([])
@@ -407,8 +486,12 @@ describe("console tabs", () => {
 
   it("numbers drafts saved before tabs had numbers", async () => {
     disk = {
-      version: 1, activeTabId: "x",
-      open: [{ id: "x", queryText: "", connectionId: null }, { id: "y", number: 5, queryText: "", connectionId: null }],
+      version: 1,
+      activeTabId: "x",
+      open: [
+        { id: "x", queryText: "", connectionId: null },
+        { id: "y", number: 5, queryText: "", connectionId: null },
+      ],
       closed: [{ id: "z", queryText: "", connectionId: null }],
     }
     const store = await importStore()
@@ -455,7 +538,9 @@ describe("console tabs", () => {
     const tab = store.activeTab.value!
     // Only the first attempt fails, as with a transient error
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementationOnce(async () => { throw new Error("Busy") })
+    invoke.mockImplementationOnce(async () => {
+      throw new Error("Busy")
+    })
     invoke.mockImplementation(fallback)
     store.setQueryText(tab.id, "SELECT 'first'")
     const first = store.flushWorkspace()
@@ -514,10 +599,14 @@ describe("console tabs", () => {
     expect(first.results.value?.rows).toEqual([["Dev"]])
     expect(second.results.value?.rows).toEqual([["Prod"]])
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      sessionId: first.id, connection: expect.objectContaining({ host: "dev", ssl: true }), sql: "SELECT 'Dev'",
+      sessionId: first.id,
+      connection: expect.objectContaining({ host: "dev", ssl: true }),
+      sql: "SELECT 'Dev'",
     })
     expect(invoke).toHaveBeenCalledWith("execute_query", {
-      sessionId: second.id, connection: expect.objectContaining({ host: "prod" }), sql: "SELECT 'Prod'",
+      sessionId: second.id,
+      connection: expect.objectContaining({ host: "prod" }),
+      sql: "SELECT 'Prod'",
     })
     expect(addHistoryQuery.mock.calls.map(([entry]) => entry.connectionName)).toEqual(["Dev", "Prod"])
     await nextTick()
@@ -552,10 +641,25 @@ describe("console tabs", () => {
 
 describe("kept results", () => {
   const rowsOf = (label: string) => ({
-    columns: ["a"], column_meta: [{ name: "a", type_name: "text", source: null, read_only_reason: null }], tables: [],
-    rows: [[label]], row_count: 1, elapsed_ms: 1, transaction: "idle", notices: [],
+    columns: ["a"],
+    column_meta: [{ name: "a", type_name: "text", source: null, read_only_reason: null }],
+    tables: [],
+    rows: [[label]],
+    row_count: 1,
+    elapsed_ms: 1,
+    transaction: "idle",
+    notices: [],
   })
-  const command = { columns: [], column_meta: [], tables: [], rows: [], row_count: 3, elapsed_ms: 1, transaction: "idle", notices: [] }
+  const command = {
+    columns: [],
+    column_meta: [],
+    tables: [],
+    rows: [],
+    row_count: 3,
+    elapsed_ms: 1,
+    transaction: "idle",
+    notices: [],
+  }
 
   async function run(store: Awaited<ReturnType<typeof importStore>>, sql: string, response: unknown = rowsOf(sql)) {
     invoke.mockResolvedValueOnce(response)
@@ -605,7 +709,8 @@ describe("kept results", () => {
     for (let i = 1; i <= MAX_RECENT_RESULTS; i++) await run(store, `SELECT ${i}`)
     await run(store, "UPDATE t SET a = 1", command)
     expect(tab.resultEntries.value.map((entry) => entry.sql)).toEqual([
-      ...Array.from({ length: MAX_RECENT_RESULTS }, (_, i) => `SELECT ${i + 1}`), "UPDATE t SET a = 1",
+      ...Array.from({ length: MAX_RECENT_RESULTS }, (_, i) => `SELECT ${i + 1}`),
+      "UPDATE t SET a = 1",
     ])
   })
 
@@ -629,12 +734,17 @@ describe("kept results", () => {
     const sql = "UPDATE t SET a = 1 WHERE id = 1"
     invoke.mockResolvedValueOnce(rowsOf("plan"))
     await store.executeQuery(tab, [sql], false, "analyze")
-    expect(invoke).toHaveBeenCalledWith("explain_analyze", expect.objectContaining({ sql: expect.stringContaining("ANALYZE") }))
+    expect(invoke).toHaveBeenCalledWith(
+      "explain_analyze",
+      expect.objectContaining({ sql: expect.stringContaining("ANALYZE") }),
+    )
     expect(addHistoryQuery).toHaveBeenLastCalledWith(expect.objectContaining({ code: sql }))
 
     invoke.mockResolvedValueOnce(rowsOf("plan"))
     await store.executeQuery(tab, [sql], false, "plan")
-    expect(addHistoryQuery).toHaveBeenLastCalledWith(expect.objectContaining({ code: expect.stringMatching(/^EXPLAIN \(/) }))
+    expect(addHistoryQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ code: expect.stringMatching(/^EXPLAIN \(/) }),
+    )
   })
 
   it("lets only the newest result on the tab's target be edited", async () => {

@@ -51,10 +51,7 @@ fn load_workspace(dir: &Path) -> Result<LoadedWorkspace, String> {
 fn save_workspace(dir: &Path, workspace: &Value) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(WORKSPACE);
-    let tmp = dir.join(format!(
-        ".{WORKSPACE}-{:016x}.tmp",
-        rand::random::<u64>()
-    ));
+    let tmp = dir.join(format!(".{WORKSPACE}-{:016x}.tmp", rand::random::<u64>()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -120,8 +117,7 @@ mod tests {
 
     #[test]
     fn migration_preserves_legacy_file_and_rejects_corrupt_workspace() {
-        let dir =
-            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
         let legacy =
             br#"{"consoleState":{"queryText":"SELECT 1"},"savedQueries":[1],"historyQueries":[2]}"#;
@@ -150,10 +146,13 @@ mod tests {
 
     #[test]
     fn malformed_legacy_draft_migrates_as_empty() {
-        let dir =
-            std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!("puffin-test-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
-        for legacy in [&br#"{"consoleState":{"queryText":3}}"#[..], b"[]", b"invalid"] {
+        for legacy in [
+            &br#"{"consoleState":{"queryText":3}}"#[..],
+            b"[]",
+            b"invalid",
+        ] {
             fs::write(dir.join("queries.json"), legacy).unwrap();
             assert_eq!(load_workspace(&dir).unwrap().legacy_query, "");
         }

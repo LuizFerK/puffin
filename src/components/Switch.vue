@@ -46,7 +46,9 @@ const model = defineModel<boolean>({ required: true })
   height: 14px;
   border-radius: 50%;
   background: rgb(var(--pf-muted));
-  transition: left 0.15s ease, background 0.15s ease;
+  transition:
+    left 0.15s ease,
+    background 0.15s ease;
 }
 
 .switch-on,

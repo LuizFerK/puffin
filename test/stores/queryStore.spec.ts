@@ -7,8 +7,10 @@ vi.mock("../../src/helpers/storeHelpers", () => ({
     const data = files.get(file)!
     // Serialized like the real store, which also turns Vue's proxies into plain values
     return {
-      get: async (key: string) => data.has(key) ? JSON.parse(JSON.stringify(data.get(key))) : undefined,
-      set: async (key: string, value: unknown) => { data.set(key, JSON.parse(JSON.stringify(value))) },
+      get: async (key: string) => (data.has(key) ? JSON.parse(JSON.stringify(data.get(key))) : undefined),
+      set: async (key: string, value: unknown) => {
+        data.set(key, JSON.parse(JSON.stringify(value)))
+      },
     }
   },
 }))

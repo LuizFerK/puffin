@@ -6,21 +6,10 @@ import ThemeCard from "./ThemeCard.vue"
 import ColorField from "./ColorField.vue"
 import SqlHighlighter from "../SqlHighlighter.vue"
 import { useSettingsStore } from "../../stores/settingsStore"
-import {
-  CUSTOM_SYNTAX_ID,
-  PUFFIN_SYNTAX_ID,
-  SYNTAX_THEMES,
-  type SyntaxColors,
-} from "../../theme/syntaxThemes"
+import { CUSTOM_SYNTAX_ID, PUFFIN_SYNTAX_ID, SYNTAX_THEMES, type SyntaxColors } from "../../theme/syntaxThemes"
 
-const {
-  syntaxTheme,
-  customSyntaxColors,
-  syntaxColors,
-  isSyntaxDefault,
-  selectSyntaxTheme,
-  updateSyntaxColor,
-} = useSettingsStore()
+const { syntaxTheme, customSyntaxColors, syntaxColors, isSyntaxDefault, selectSyntaxTheme, updateSyntaxColor } =
+  useSettingsStore()
 
 const SAMPLE_SQL = `-- Top customers this year
 SELECT c.name, sum(o.total_cents) AS spent
@@ -58,7 +47,14 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
       <ResetButton v-if="!isSyntaxDefault" @click="selectSyntaxTheme(PUFFIN_SYNTAX_ID)" />
     </template>
 
-    <div role="radiogroup" aria-label="Syntax theme" grid gap-2.5 p-3 style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))">
+    <div
+      role="radiogroup"
+      aria-label="Syntax theme"
+      grid
+      gap-2.5
+      p-3
+      style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))"
+    >
       <ThemeCard
         v-for="theme in SYNTAX_THEMES"
         :key="theme.id"
@@ -66,7 +62,12 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
         :selected="syntaxTheme === theme.id"
         @select="selectSyntaxTheme(theme.id)"
       >
-        <SqlHighlighter :sql="CARD_SQL" :colors="theme.colors" class="card-code" :style="{ background: theme.background }" />
+        <SqlHighlighter
+          :sql="CARD_SQL"
+          :colors="theme.colors"
+          class="card-code"
+          :style="{ background: theme.background }"
+        />
       </ThemeCard>
       <ThemeCard name="Custom" :selected="isCustom" @select="selectSyntaxTheme(CUSTOM_SYNTAX_ID)">
         <SqlHighlighter v-if="customSyntaxColors" :sql="CARD_SQL" :colors="customSyntaxColors" class="card-code" />
@@ -88,7 +89,14 @@ const isCustom = computed(() => syntaxTheme.value === CUSTOM_SYNTAX_ID)
         />
       </div>
 
-      <div min-w-0 flex flex-col bg-pf-bg :class="isCustom ? 'border-l border-pf-line rounded-br-10px' : 'rounded-b-10px'" style="flex: 999 1 320px">
+      <div
+        min-w-0
+        flex
+        flex-col
+        bg-pf-bg
+        :class="isCustom ? 'border-l border-pf-line rounded-br-10px' : 'rounded-b-10px'"
+        style="flex: 999 1 320px"
+      >
         <div px-3.5 py-2 border-b border-pf-line text-pf-label class="text-[11px]">preview.sql</div>
         <SqlHighlighter :sql="SAMPLE_SQL" class="preview-code" />
       </div>

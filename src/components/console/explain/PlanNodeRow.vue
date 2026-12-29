@@ -2,7 +2,14 @@
 import { computed } from "vue"
 import type { ExplainQuery, PlanNode } from "../../../sql/explain/plan"
 import { formatMs, formatPercent, formatRows, timeSeverity } from "../../../sql/explain/format"
-import { branchGlyph, formatDuration, formatShare, misestimateFlag, splitTitle, summaryLine } from "../../../sql/explain/view"
+import {
+  branchGlyph,
+  formatDuration,
+  formatShare,
+  misestimateFlag,
+  splitTitle,
+  summaryLine,
+} from "../../../sql/explain/view"
 
 const props = defineProps<{
   node: PlanNode
@@ -51,10 +58,22 @@ const rowsTitle = computed(() => {
 
 <template>
   <div
-    role="button" tabindex="0" :aria-pressed="selected"
-    grid gap-3 items-center px-4 py-2.25 cursor-pointer outline-none border-b border-pf-raised
+    role="button"
+    tabindex="0"
+    :aria-pressed="selected"
+    grid
+    gap-3
+    items-center
+    px-4
+    py-2.25
+    cursor-pointer
+    outline-none
+    border-b
+    border-pf-raised
     :class="[
-      selected ? 'bg-emerald-400/6 shadow-[inset_2px_0_0_rgb(var(--pf-accent-bright))]' : 'hover:bg-pf-hover/60 focus-visible:bg-pf-hover/60',
+      selected
+        ? 'bg-emerald-400/6 shadow-[inset_2px_0_0_rgb(var(--pf-accent-bright))]'
+        : 'hover:bg-pf-hover/60 focus-visible:bg-pf-hover/60',
       node.neverExecuted ? 'opacity-50' : '',
     ]"
     :style="{ gridTemplateColumns: columns }"
@@ -66,7 +85,9 @@ const rowsTitle = computed(() => {
       <span text-pf-dim shrink-0 w-2>{{ branchGlyph(node) }}</span>
       <div min-w-0 flex-1>
         <div flex items-center gap-1.5 min-w-0>
-          <span v-if="node.subplanName" shrink-0 px-1.25 rounded bg-pf-line text="[10.5px] pf-soft">{{ node.subplanName }}</span>
+          <span v-if="node.subplanName" shrink-0 px-1.25 rounded bg-pf-line text="[10.5px] pf-soft">{{
+            node.subplanName
+          }}</span>
           <span text-pf-title font-medium truncate :title="node.title">
             {{ title.name }}<span v-if="title.target" text-blue-300 font-normal>{{ ` ${title.target}` }}</span>
           </span>
@@ -112,7 +133,8 @@ const rowsTitle = computed(() => {
           <span text-pf-faint>– / {{ formatRows(node.estimate.rows) }}</span>
         </template>
         <template v-else-if="node.actual">
-          <span text-pf-strong>{{ formatRows(node.actual.rows) }}</span><span text-pf-faint> / {{ formatRows(node.estimate.rows) }}</span>
+          <span text-pf-strong>{{ formatRows(node.actual.rows) }}</span
+          ><span text-pf-faint> / {{ formatRows(node.estimate.rows) }}</span>
           <div v-if="flag">
             <span inline-block mt-0.75 px-1.25 rounded text="[10.5px]" :class="flagClass">{{ flag }}</span>
           </div>
@@ -124,7 +146,8 @@ const rowsTitle = computed(() => {
 
     <template v-else>
       <div text="[11.5px]" title="Estimated startup and total cost">
-        <span text-pf-faint>{{ node.estimate.startupCost.toFixed(2) }}..</span><span text-pf-strong>{{ node.estimate.totalCost.toFixed(2) }}</span>
+        <span text-pf-faint>{{ node.estimate.startupCost.toFixed(2) }}..</span
+        ><span text-pf-strong>{{ node.estimate.totalCost.toFixed(2) }}</span>
       </div>
       <span text="pf-strong [11.5px]">{{ formatRows(node.estimate.rows) }}</span>
       <span text="right pf-muted [11.5px]">{{ node.estimate.width }}</span>

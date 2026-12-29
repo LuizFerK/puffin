@@ -40,7 +40,10 @@ describe("formatShare", () => {
 describe("splitTitle", () => {
   it("splits the node name from what it reads", () => {
     expect(splitTitle("Seq Scan on public.orders o")).toEqual({ name: "Seq Scan", target: "on public.orders o" })
-    expect(splitTitle("Index Scan using users_pkey on users u")).toEqual({ name: "Index Scan", target: "using users_pkey on users u" })
+    expect(splitTitle("Index Scan using users_pkey on users u")).toEqual({
+      name: "Index Scan",
+      target: "using users_pkey on users u",
+    })
     expect(splitTitle("Hash Left Join")).toEqual({ name: "Hash Left Join", target: "" })
   })
 })
@@ -78,7 +81,12 @@ describe("join plan", () => {
   })
 
   it("leads with execution, rows, buffers and the slowest node", () => {
-    expect(statCells(query).map((cell) => cell.label)).toEqual(["EXECUTION", "ROWS RETURNED", "SHARED BUFFERS", "SLOWEST NODE"])
+    expect(statCells(query).map((cell) => cell.label)).toEqual([
+      "EXECUTION",
+      "ROWS RETURNED",
+      "SHARED BUFFERS",
+      "SLOWEST NODE",
+    ])
     expect(statCells(query)[3]).toMatchObject({ value: "Seq Scan" })
     expect(statCells(query)[3].note).toMatch(/^on public\.orders o, \d+% of time$/)
   })
@@ -88,7 +96,12 @@ describe("plans without time", () => {
   it("uses the worst estimate when timing was off", () => {
     const query = parse(timingOff)
     expect(slowestNode(query)).toBeNull()
-    expect(statCells(query).map((cell) => cell.label)).toEqual(["EXECUTION", "ROWS RETURNED", "SHARED BUFFERS", expect.stringMatching(/ESTIMATE/)])
+    expect(statCells(query).map((cell) => cell.label)).toEqual([
+      "EXECUTION",
+      "ROWS RETURNED",
+      "SHARED BUFFERS",
+      expect.stringMatching(/ESTIMATE/),
+    ])
   })
 
   it("shows the planner's figures without ANALYZE", () => {

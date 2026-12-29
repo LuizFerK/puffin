@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { analyzedStatement, explainStatement, rewriteExplain, type ExplainDefaults } from "../../../src/sql/explain/rewrite"
+import {
+  analyzedStatement,
+  explainStatement,
+  rewriteExplain,
+  type ExplainDefaults,
+} from "../../../src/sql/explain/rewrite"
 
 const NONE: ExplainDefaults = { buffers: false, verbose: false, settings: false }
 const ALL: ExplainDefaults = { buffers: true, verbose: true, settings: true }
@@ -17,7 +22,9 @@ describe("rewriteExplain", () => {
 
   it("turns the older syntax into an option list", () => {
     expect(rewriteExplain("EXPLAIN ANALYZE SELECT 1", NONE)).toBe("EXPLAIN (ANALYZE, FORMAT JSON) SELECT 1")
-    expect(rewriteExplain("explain analyse verbose select 1", NONE)).toBe("explain (ANALYZE, VERBOSE, FORMAT JSON) select 1")
+    expect(rewriteExplain("explain analyse verbose select 1", NONE)).toBe(
+      "explain (ANALYZE, VERBOSE, FORMAT JSON) select 1",
+    )
   })
 
   it("adds to an option list, keeping what the user wrote", () => {
@@ -41,7 +48,9 @@ describe("rewriteExplain", () => {
   it("adds BUFFERS only to an EXPLAIN that analyzes", () => {
     const buffers = { ...NONE, buffers: true }
     expect(rewriteExplain("EXPLAIN SELECT 1", buffers)).toBe("EXPLAIN (FORMAT JSON) SELECT 1")
-    expect(rewriteExplain("EXPLAIN (ANALYZE off) SELECT 1", buffers)).toBe("EXPLAIN (ANALYZE off, FORMAT JSON) SELECT 1")
+    expect(rewriteExplain("EXPLAIN (ANALYZE off) SELECT 1", buffers)).toBe(
+      "EXPLAIN (ANALYZE off, FORMAT JSON) SELECT 1",
+    )
     expect(rewriteExplain("EXPLAIN ANALYZE SELECT 1", buffers)).toBe("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1")
     expect(rewriteExplain("EXPLAIN (ANALYZE, BUFFERS off) SELECT 1", buffers)).toBe(
       "EXPLAIN (ANALYZE, BUFFERS off, FORMAT JSON) SELECT 1",

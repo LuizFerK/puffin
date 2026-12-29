@@ -32,7 +32,7 @@ async function saveBeforeClose() {
   if (closeError.value) return true
   checkingClose = true
   try {
-    if (hasUnsavedDrafts() && !await flushWorkspace()) {
+    if (hasUnsavedDrafts() && !(await flushWorkspace())) {
       closeError.value = true
       return false
     }
@@ -55,7 +55,7 @@ onMounted(() => {
       confirmRollback.value = true
       return
     }
-    if (!await saveBeforeClose()) event.preventDefault()
+    if (!(await saveBeforeClose())) event.preventDefault()
   })
 })
 
@@ -123,9 +123,26 @@ onUnmounted(() => {
       <Navbar />
     </aside>
     <div w-full min-w-0 flex flex-col overflow-hidden bg-gray="900/20">
-      <div v-if="saveError" role="alert" flex items-center justify-between gap-2 px-4 py-2 bg-red-950 text-sm text-red-300>
+      <div
+        v-if="saveError"
+        role="alert"
+        flex
+        items-center
+        justify-between
+        gap-2
+        px-4
+        py-2
+        bg-red-950
+        text-sm
+        text-red-300
+      >
         <span>
-          Could not save console drafts. {{ closeError ? "Puffin stayed open so you can keep your drafts. Close it again to quit without saving them." : "Your edits are still in memory." }}
+          Could not save console drafts.
+          {{
+            closeError
+              ? "Puffin stayed open so you can keep your drafts. Close it again to quit without saving them."
+              : "Your edits are still in memory."
+          }}
           {{ saveError }}
         </span>
         <Button variant="danger" @click="flushWorkspace">Retry</Button>
@@ -150,7 +167,7 @@ onUnmounted(() => {
 <style>
 body {
   margin: 0;
-  font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace;
+  font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
 }
 button {
   border: none;

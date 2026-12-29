@@ -41,7 +41,6 @@ onMounted(() => {
     py-1.5
     px-3
     bg-pf-well
-
     font-mono
     text-pf-strong
     border-none

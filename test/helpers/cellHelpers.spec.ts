@@ -21,11 +21,7 @@ function column(name: string, type_name: string, src: ColumnSource | null = null
   return { name, type_name, source: src, read_only_reason: null }
 }
 
-function result(
-  column_meta: ResultColumn[],
-  rows: QueryResult["rows"],
-  tables: QueryResult["tables"],
-): QueryResult {
+function result(column_meta: ResultColumn[], rows: QueryResult["rows"], tables: QueryResult["tables"]): QueryResult {
   return {
     columns: column_meta.map((c) => c.name),
     column_meta,

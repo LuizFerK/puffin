@@ -147,7 +147,13 @@ fn numeric_text(raw: &[u8]) -> DecodeResult<String> {
         _ => {}
     }
 
-    let digit = |i: i32| usize::try_from(i).ok().and_then(|i| digits.get(i)).copied().unwrap_or(0);
+    let digit = |i: i32| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| digits.get(i))
+            .copied()
+            .unwrap_or(0)
+    };
 
     let mut out = String::new();
     if sign == NUMERIC_NEG {
@@ -247,8 +253,12 @@ fn decode_scalar(kind: Scalar, ty: &Type, raw: &[u8]) -> DecodeResult<Value> {
         Scalar::Uuid => Value::String(Uuid::from_sql(ty, raw)?.to_string()),
         Scalar::Date => Value::String(NaiveDate::from_sql(ty, raw)?.to_string()),
         Scalar::Time => Value::String(NaiveTime::from_sql(ty, raw)?.to_string()),
-        Scalar::Timestamp => Value::String(format_naive_datetime(&NaiveDateTime::from_sql(ty, raw)?)),
-        Scalar::Timestamptz => Value::String(format_datetime_utc(&DateTime::<Utc>::from_sql(ty, raw)?)),
+        Scalar::Timestamp => {
+            Value::String(format_naive_datetime(&NaiveDateTime::from_sql(ty, raw)?))
+        }
+        Scalar::Timestamptz => {
+            Value::String(format_datetime_utc(&DateTime::<Utc>::from_sql(ty, raw)?))
+        }
         Scalar::Interval => Value::String(interval_text(raw)?),
         Scalar::Inet => Value::String(inet_text(ty, raw)?),
         Scalar::Bytea => Value::String(bytea_text(raw)),
@@ -301,13 +311,18 @@ fn decode_cell(row: &Row, idx: usize) -> DecodeResult<Value> {
 /// Display value of a cell; undecodable types become a placeholder and their column is read-only
 pub fn cell_to_json(row: &Row, idx: usize) -> Value {
     decode_cell(row, idx).unwrap_or_else(|_| {
-        Value::String(format!("<unsupported: {}>", row.columns()[idx].type_().name()))
+        Value::String(format!(
+            "<unsupported: {}>",
+            row.columns()[idx].type_().name()
+        ))
     })
 }
 
 fn exact_text(kind: Scalar, ty: &Type, raw: &[u8]) -> DecodeResult<String> {
     Ok(match kind {
-        Scalar::Timestamp => NaiveDateTime::from_sql(ty, raw)?.format("%Y-%m-%d %H:%M:%S%.f").to_string(),
+        Scalar::Timestamp => NaiveDateTime::from_sql(ty, raw)?
+            .format("%Y-%m-%d %H:%M:%S%.f")
+            .to_string(),
         Scalar::Timestamptz => DateTime::<Utc>::from_sql(ty, raw)?
             .format("%Y-%m-%d %H:%M:%S%.f+00")
             .to_string(),
@@ -341,21 +356,38 @@ mod tests {
     }
 
     fn interval(micros: i64, days: i32, months: i32) -> Vec<u8> {
-        [&micros.to_be_bytes()[..], &days.to_be_bytes(), &months.to_be_bytes()].concat()
+        [
+            &micros.to_be_bytes()[..],
+            &days.to_be_bytes(),
+            &months.to_be_bytes(),
+        ]
+        .concat()
     }
 
     #[test]
     fn numeric_text_keeps_scale_and_precision() {
-        assert_eq!(numeric_text(&numeric(2, 0, 0, 2, &[1, 5000])).unwrap(), "1.50");
-        assert_eq!(numeric_text(&numeric(3, 1, 0, 1, &[1234, 5678, 9000])).unwrap(), "12345678.9");
+        assert_eq!(
+            numeric_text(&numeric(2, 0, 0, 2, &[1, 5000])).unwrap(),
+            "1.50"
+        );
+        assert_eq!(
+            numeric_text(&numeric(3, 1, 0, 1, &[1234, 5678, 9000])).unwrap(),
+            "12345678.9"
+        );
         assert_eq!(numeric_text(&numeric(1, -1, 0, 4, &[1])).unwrap(), "0.0001");
         assert_eq!(numeric_text(&numeric(0, 0, 0, 2, &[])).unwrap(), "0.00");
-        assert_eq!(numeric_text(&numeric(1, 1, NUMERIC_NEG, 0, &[42])).unwrap(), "-420000");
+        assert_eq!(
+            numeric_text(&numeric(1, 1, NUMERIC_NEG, 0, &[42])).unwrap(),
+            "-420000"
+        );
         assert_eq!(
             numeric_text(&numeric(5, 4, 0, 0, &[9, 2233, 7203, 6854, 7758])).unwrap(),
             "92233720368547758"
         );
-        assert_eq!(numeric_text(&numeric(0, 0, NUMERIC_NAN, 0, &[])).unwrap(), "NaN");
+        assert_eq!(
+            numeric_text(&numeric(0, 0, NUMERIC_NAN, 0, &[])).unwrap(),
+            "NaN"
+        );
     }
 
     #[test]
@@ -366,13 +398,19 @@ mod tests {
             "1 year 2 mons 3 days 04:05:06.789"
         );
         assert_eq!(interval_text(&interval(0, -1, 0)).unwrap(), "-1 days");
-        assert_eq!(interval_text(&interval(-90_000_000, 1, 0)).unwrap(), "1 day -00:01:30");
+        assert_eq!(
+            interval_text(&interval(-90_000_000, 1, 0)).unwrap(),
+            "1 day -00:01:30"
+        );
     }
 
     #[test]
     fn nest_rebuilds_multidimensional_arrays() {
         let values: Vec<Value> = (1..=6).map(Value::from).collect();
-        assert_eq!(nest(&values, &[2, 3]), serde_json::json!([[1, 2, 3], [4, 5, 6]]));
+        assert_eq!(
+            nest(&values, &[2, 3]),
+            serde_json::json!([[1, 2, 3], [4, 5, 6]])
+        );
         assert_eq!(nest(&values, &[6]), serde_json::json!([1, 2, 3, 4, 5, 6]));
         assert_eq!(nest(&[], &[]), serde_json::json!([]));
     }

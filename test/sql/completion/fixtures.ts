@@ -1,9 +1,5 @@
 import type { DatabaseSchema, TableInfo } from "../../../src/types"
-import {
-  getCompletions,
-  type CompletionItem,
-  type ItemKind,
-} from "../../../src/sql/completion"
+import { getCompletions, type CompletionItem, type ItemKind } from "../../../src/sql/completion"
 
 const table = (
   schema: string,
@@ -65,8 +61,7 @@ export const db: DatabaseSchema = {
   ],
 }
 
-export const columnsOf = (name: string) =>
-  db.tables.find((t) => t.name === name)!.columns.map((c) => c.name)
+export const columnsOf = (name: string) => db.tables.find((t) => t.name === name)!.columns.map((c) => c.name)
 
 /** Splits `SELECT | FROM t` into the text and the cursor offset marked by `|`. */
 export function parseCursor(input: string): { sql: string; offset: number } {

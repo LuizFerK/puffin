@@ -96,7 +96,9 @@ async function openFolder() {
         <p m-0 mt-1.5 text-pf-muted>Back up a connection to restore it anywhere later.</p>
       </div>
       <ActionButton icon="i-lucide-folder" @click="openFolder">Backups folder</ActionButton>
-      <ActionButton variant="solid" icon="i-lucide-plus" :disabled="isRunning" @click="openNewBackup">New backup</ActionButton>
+      <ActionButton variant="solid" icon="i-lucide-plus" :disabled="isRunning" @click="openNewBackup"
+        >New backup</ActionButton
+      >
     </header>
 
     <div flex-1 min-h-0 flex>
@@ -143,8 +145,8 @@ async function openFolder() {
       <p text-sm text-gray-400>
         Delete the backup of
         <span font-semibold text-gray-200>{{ backupToDelete?.connectionName }}</span>
-        taken on {{ backupToDelete && formatDateTime(backupToDelete.createdAt) }}? The file is
-        removed from disk and cannot be recovered.
+        taken on {{ backupToDelete && formatDateTime(backupToDelete.createdAt) }}? The file is removed from disk and
+        cannot be recovered.
       </p>
       <template #footer>
         <Button variant="secondary" @click="backupToDelete = null">Cancel</Button>

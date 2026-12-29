@@ -1,11 +1,4 @@
-import type {
-  CellValue,
-  ColumnValue,
-  EditableTable,
-  JsonValue,
-  QueryResult,
-  RowUpdate,
-} from "../types"
+import type { CellValue, ColumnValue, EditableTable, JsonValue, QueryResult, RowUpdate } from "../types"
 
 // Mirrors Postgres' json/jsonb text output: `{"a": 1, "b": [1, 2]}`
 function formatJson(value: JsonValue): string {
@@ -49,8 +42,7 @@ export function parseCellKey(key: string): [number, number] {
   return [row, col]
 }
 
-const needsArrayQuoting = (text: string) =>
-  text === "" || /^null$/i.test(text) || /[{}",\\\s]/.test(text)
+const needsArrayQuoting = (text: string) => text === "" || /^null$/i.test(text) || /[{}",\\\s]/.test(text)
 
 function formatArrayLiteralElement(value: JsonValue): string {
   if (value === null) return "NULL"
@@ -64,8 +56,7 @@ function formatArrayLiteral(values: JsonValue[]): string {
 }
 
 // json[] elements are whole JSON documents, never nested array dimensions
-const formatJsonArrayElement = (value: JsonValue): JsonValue =>
-  value === null ? null : JSON.stringify(value)
+const formatJsonArrayElement = (value: JsonValue): JsonValue => (value === null ? null : JSON.stringify(value))
 
 // Serializes a cell into Postgres input syntax, the inverse of what the backend decoded
 export function toPgText(value: CellValue, typeName: string): string | null {
@@ -79,8 +70,7 @@ export function toPgText(value: CellValue, typeName: string): string | null {
   return String(value)
 }
 
-export const editorText = (value: CellValue, typeName: string): string =>
-  toPgText(value, typeName) ?? ""
+export const editorText = (value: CellValue, typeName: string): string => toPgText(value, typeName) ?? ""
 
 const isJsonType = (typeName: string) => typeName === "json" || typeName === "jsonb"
 
@@ -113,10 +103,8 @@ const BOOLEAN = /^(t|f|true|false|y|n|yes|no|on|off|1|0)$/i
 const UUID = /^\{?[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\}?$/i
 
 const checkInteger = (text: string) => (INTEGER.test(text) ? null : "Expected an integer")
-const checkDecimal = (text: string) =>
-  DECIMAL.test(text) || /^nan$/i.test(text) ? null : "Expected a number"
-const checkFloat = (text: string) =>
-  DECIMAL.test(text) || FLOAT_SPECIAL.test(text) ? null : "Expected a number"
+const checkDecimal = (text: string) => (DECIMAL.test(text) || /^nan$/i.test(text) ? null : "Expected a number")
+const checkFloat = (text: string) => (DECIMAL.test(text) || FLOAT_SPECIAL.test(text) ? null : "Expected a number")
 const checkBoolean = (text: string) => (BOOLEAN.test(text) ? null : "Expected true or false")
 const checkUuid = (text: string) => (UUID.test(text) ? null : "Expected a UUID")
 

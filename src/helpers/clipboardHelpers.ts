@@ -20,12 +20,9 @@ export function formatMarkdownTable(
 
   // GFM requires a header row, so an empty one stands in when column names are removed
   const headerCells = includeHeaders ? header : header.map(() => "")
-  const widths = headerCells.map((cell, i) =>
-    Math.max(3, cell.length, ...body.map((row) => (row[i] ?? "").length)),
-  )
+  const widths = headerCells.map((cell, i) => Math.max(3, cell.length, ...body.map((row) => (row[i] ?? "").length)))
 
-  const formatRow = (cells: string[]) =>
-    `| ${widths.map((w, i) => (cells[i] ?? "").padEnd(w)).join(" | ")} |`
+  const formatRow = (cells: string[]) => `| ${widths.map((w, i) => (cells[i] ?? "").padEnd(w)).join(" | ")} |`
   const separator = `| ${widths.map((w) => "-".repeat(w)).join(" | ")} |`
 
   const lines = [formatRow(headerCells), separator, ...body.map(formatRow)]

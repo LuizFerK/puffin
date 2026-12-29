@@ -17,12 +17,7 @@ const removeColumnNames = ref(false)
 const copyFormat = ref<"csv" | "pretty">("pretty")
 const copied = ref(false)
 
-function formatCsv(
-  columns: string[],
-  rows: CellValue[][],
-  includeIndex: boolean,
-  includeHeaders: boolean,
-): string {
+function formatCsv(columns: string[], rows: CellValue[][], includeIndex: boolean, includeHeaders: boolean): string {
   const escapeCsv = (val: string) => {
     if (val.includes(",") || val.includes('"') || val.includes("\n")) {
       return `"${val.replace(/"/g, '""')}"`
@@ -75,10 +70,27 @@ function open() {
 
 <template>
   <!-- Copy button -->
-  <button class="h-[26px]"
-    type="button" title="Copy the rows to the clipboard" aria-haspopup="dialog"
-    flex shrink-0 items-center gap-1.5 px-2 rounded-md border border-solid border-pf-edge bg-transparent text-pf-soft
-    hover:bg-pf-hover hover:text-pf-strong transition-colors cursor-pointer outline-none
+  <button
+    class="h-[26px]"
+    type="button"
+    title="Copy the rows to the clipboard"
+    aria-haspopup="dialog"
+    flex
+    shrink-0
+    items-center
+    gap-1.5
+    px-2
+    rounded-md
+    border
+    border-solid
+    border-pf-edge
+    bg-transparent
+    text-pf-soft
+    hover:bg-pf-hover
+    hover:text-pf-strong
+    transition-colors
+    cursor-pointer
+    outline-none
     @click="open"
   >
     <span class="text-[13px]" i-lucide-copy />
@@ -87,11 +99,7 @@ function open() {
   </button>
 
   <!-- Copy Modal -->
-  <Modal
-    :open="showCopyModal"
-    title="Copy to Clipboard"
-    @close="showCopyModal = false"
-  >
+  <Modal :open="showCopyModal" title="Copy to Clipboard" @close="showCopyModal = false">
     <div flex flex-col gap-5>
       <!-- Format selector -->
       <div flex flex-col gap-2>

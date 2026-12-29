@@ -9,8 +9,7 @@ import {
 import { tokenize } from "../../../src/sql/completion/tokenizer"
 import { parseCursor } from "./fixtures"
 
-const texts = (sql: string) =>
-  splitStatements(sql).map((s) => s.tokens.map((t) => t.value).join(" "))
+const texts = (sql: string) => splitStatements(sql).map((s) => s.tokens.map((t) => t.value).join(" "))
 
 describe("splitStatements", () => {
   it("splits on semicolons", () => {
@@ -18,23 +17,15 @@ describe("splitStatements", () => {
   })
 
   it("splits on blank lines, like the query runner", () => {
-    expect(texts("SELECT 1\n\nSELECT 2\n  \t\nSELECT 3")).toEqual([
-      "SELECT 1",
-      "SELECT 2",
-      "SELECT 3",
-    ])
+    expect(texts("SELECT 1\n\nSELECT 2\n  \t\nSELECT 3")).toEqual(["SELECT 1", "SELECT 2", "SELECT 3"])
   })
 
   it("keeps a single line break inside the statement", () => {
-    expect(texts("SELECT *\nFROM users\nWHERE id = 1")).toEqual([
-      "SELECT * FROM users WHERE id = 1",
-    ])
+    expect(texts("SELECT *\nFROM users\nWHERE id = 1")).toEqual(["SELECT * FROM users WHERE id = 1"])
   })
 
   it("ignores separators inside strings and comments", () => {
-    expect(texts("SELECT ';' -- ;\n, $$\n\n$$ /* ; */ FROM t")).toEqual([
-      "SELECT ';' , $$\n\n$$ FROM t",
-    ])
+    expect(texts("SELECT ';' -- ;\n, $$\n\n$$ /* ; */ FROM t")).toEqual(["SELECT ';' , $$\n\n$$ FROM t"])
   })
 
   it("drops comment tokens from statements", () => {
@@ -89,29 +80,14 @@ describe("buildStructure", () => {
     const s = structureOf("SELECT count(id) FROM t")
     const values = (ids: number[]) => ids.map((i) => s.tokens[i].value)
 
-    expect(values(s.groups[0].level)).toEqual([
-      "SELECT",
-      "count",
-      "(",
-      ")",
-      "FROM",
-      "t",
-    ])
+    expect(values(s.groups[0].level)).toEqual(["SELECT", "count", "(", ")", "FROM", "t"])
     expect(values(s.groups[1].level)).toEqual(["id"])
     expect(s.groups[1].parent).toBe(s.groups[0])
   })
 
   it("flags groups that start with a query as their own scope", () => {
-    const s = structureOf(
-      "SELECT * FROM (SELECT 1) x WHERE a IN (1, 2) AND b IN (WITH c AS (SELECT 1) SELECT 1)",
-    )
-    expect(s.groups.map((g) => g.isQuery)).toEqual([
-      true,
-      true,
-      false,
-      true,
-      true,
-    ])
+    const s = structureOf("SELECT * FROM (SELECT 1) x WHERE a IN (1, 2) AND b IN (WITH c AS (SELECT 1) SELECT 1)")
+    expect(s.groups.map((g) => g.isQuery)).toEqual([true, true, false, true, true])
   })
 
   it("leaves groups open when the closing paren is missing", () => {
@@ -142,13 +118,8 @@ describe("groupAt", () => {
   })
 
   it("returns the innermost group that encloses the cursor", () => {
-    expect(
-      groupFor("SELECT * FROM t WHERE a IN (SELECT b FROM c WHERE d = (|))")
-        .text,
-    ).toBe("")
-    expect(
-      groupFor("SELECT * FROM t WHERE a IN (SELECT b FROM c WHERE |)").text,
-    ).toBe("SELECT b FROM c WHERE")
+    expect(groupFor("SELECT * FROM t WHERE a IN (SELECT b FROM c WHERE d = (|))").text).toBe("")
+    expect(groupFor("SELECT * FROM t WHERE a IN (SELECT b FROM c WHERE |)").text).toBe("SELECT b FROM c WHERE")
   })
 
   it("treats a cursor right after `(` or right before `)` as inside", () => {

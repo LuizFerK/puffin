@@ -41,21 +41,15 @@ vi.mock("monaco-editor", () => {
   }
 })
 
-const { provideCompletions, useSchemaCompletion } =
-  await import("../../src/composables/useSchemaCompletion")
+const { provideCompletions, useSchemaCompletion } = await import("../../src/composables/useSchemaCompletion")
 
 /** Minimal ITextModel: offsets <-> 1-based line/column positions. */
 function fakeModel(text: string) {
   const lineStarts = [0, ...[...text.matchAll(/\n/g)].map((m) => m.index! + 1)]
   return {
     getValue: () => text,
-    getOffsetAt: ({
-      lineNumber,
-      column,
-    }: {
-      lineNumber: number
-      column: number
-    }) => lineStarts[lineNumber - 1] + column - 1,
+    getOffsetAt: ({ lineNumber, column }: { lineNumber: number; column: number }) =>
+      lineStarts[lineNumber - 1] + column - 1,
     getPositionAt: (offset: number) => {
       const line = lineStarts.filter((s) => s <= offset).length
       return { lineNumber: line, column: offset - lineStarts[line - 1] + 1 }
@@ -72,8 +66,7 @@ function run(
   const { sql, offset } = parseCursor(input)
   const model = fakeModel(sql)
   const position = model.getPositionAt(offset)
-  return provideCompletions(model as any, position as any, context as any, db)
-    .suggestions as any[]
+  return provideCompletions(model as any, position as any, context as any, db).suggestions as any[]
 }
 
 beforeEach(() => {
@@ -82,9 +75,7 @@ beforeEach(() => {
 
 describe("provideCompletions", () => {
   it("maps items to Monaco suggestions", () => {
-    const total = run("SELECT | FROM orders o").find(
-      (s) => s.label.label === "total",
-    )
+    const total = run("SELECT | FROM orders o").find((s) => s.label.label === "total")
     expect(total).toMatchObject({
       label: { label: "total", detail: " numeric(10,2)", description: "o" },
       kind: 3,
@@ -93,9 +84,7 @@ describe("provideCompletions", () => {
   })
 
   it("inserts functions as snippets", () => {
-    const count = run("SELECT | FROM orders").find(
-      (s) => s.label.label === "count",
-    )
+    const count = run("SELECT | FROM orders").find((s) => s.label.label === "count")
     expect(count).toMatchObject({
       insertText: "count($0)",
       insertTextRules: 4,
@@ -120,28 +109,19 @@ describe("provideCompletions", () => {
   })
 
   it("answers explicit invocations even when only keywords apply", () => {
-    expect(run("SELECT * FROM users |").map((s) => s.label.label)).toContain(
-      "WHERE",
-    )
+    expect(run("SELECT * FROM users |").map((s) => s.label.label)).toContain("WHERE")
   })
 
   it("drops keyword-only lists opened by typing a space", () => {
-    expect(
-      run("SELECT * FROM users |", { triggerKind: 1, triggerCharacter: " " }),
-    ).toEqual([])
+    expect(run("SELECT * FROM users |", { triggerKind: 1, triggerCharacter: " " })).toEqual([])
   })
 
   it("keeps table lists opened by typing a space", () => {
-    expect(
-      run("SELECT * FROM |", { triggerKind: 1, triggerCharacter: " " }).length,
-    ).toBeGreaterThan(0)
+    expect(run("SELECT * FROM |", { triggerKind: 1, triggerCharacter: " " }).length).toBeGreaterThan(0)
   })
 
   it("always answers a dot", () => {
-    expect(
-      run("SELECT o.| FROM orders o", { triggerKind: 1, triggerCharacter: "." })
-        .length,
-    ).toBe(5)
+    expect(run("SELECT o.| FROM orders o", { triggerKind: 1, triggerCharacter: "." }).length).toBe(5)
   })
 })
 
@@ -164,10 +144,7 @@ describe("useSchemaCompletion", () => {
   })
 
   it("unregisters the provider on dispose", () => {
-    const completion = useSchemaCompletion(
-      { getModel: () => null } as any,
-      ref(null),
-    )
+    const completion = useSchemaCompletion({ getModel: () => null } as any, ref(null))
     completion.dispose()
     expect(registered[0].disposed).toBe(true)
   })

@@ -15,31 +15,12 @@ function navigate(path: string) {
 <template>
   <aside w-64 bg-gray-950 border-r border-gray-800 flex flex-col flex-shrink-0>
     <!-- Logo area -->
-    <div
-      px-6
-      py-5
-      flex
-      items-center
-      justify-between
-      mb-6
-      border-b
-      border-gray-800
-    >
+    <div px-6 py-5 flex items-center justify-between mb-6 border-b border-gray-800>
       <div flex items-center gap-2>
         <img src="/logo.png" w-8 shadow-lg shadow-green="500/20" />
         <span text-gray-50 font-semibold italic text-xl>Puffin</span>
       </div>
-      <span
-        px-1
-        pt-0.5
-        rounded
-        bg-gray-800
-        text="[10px]"
-        text-gray-400
-        border
-        border-gray-700
-        >v{{ version }}</span
-      >
+      <span px-1 pt-0.5 rounded bg-gray-800 text="[10px]" text-gray-400 border border-gray-700>v{{ version }}</span>
     </div>
 
     <!-- Navigation Middle -->

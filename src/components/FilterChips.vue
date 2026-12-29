@@ -27,9 +27,11 @@ const model = defineModel<string | null>({ required: true })
       border-solid
       cursor-pointer
       transition-colors
-      :class="model === option.value
-        ? 'border-pf-accent-bright/40 bg-pf-accent-bright/10 text-pf-accent-soft'
-        : 'border-pf-edge bg-transparent text-pf-soft hover:bg-pf-hover'"
+      :class="
+        model === option.value
+          ? 'border-pf-accent-bright/40 bg-pf-accent-bright/10 text-pf-accent-soft'
+          : 'border-pf-edge bg-transparent text-pf-soft hover:bg-pf-hover'
+      "
       @click="model = option.value"
     >
       <span v-if="option.color" w="[6px]" h="[6px]" rounded-full shrink-0 :style="{ background: option.color }"></span>

@@ -27,12 +27,16 @@ defineEmits<{
     outline-none
     transition-colors
     focus-visible:border-emerald-500
-    :title="isDefault
-      ? 'Default connection for new console tabs'
-      : 'Make this the default connection for new console tabs. Open tabs keep their own connection.'"
-    :class="isDefault
-      ? 'border-pf-accent-bright/40 bg-pf-accent-bright/4'
-      : 'border-pf-line bg-pf-surface hover:border-pf-edge'"
+    :title="
+      isDefault
+        ? 'Default connection for new console tabs'
+        : 'Make this the default connection for new console tabs. Open tabs keep their own connection.'
+    "
+    :class="
+      isDefault
+        ? 'border-pf-accent-bright/40 bg-pf-accent-bright/4'
+        : 'border-pf-line bg-pf-surface hover:border-pf-edge'
+    "
     @click="$emit('select')"
     @keydown.enter.self="$emit('select')"
     @contextmenu.prevent="$emit('menu', $event)"
@@ -59,7 +63,8 @@ defineEmits<{
             rounded="[4px]"
             class="bg-pf-accent-bright/12"
             text="[rgb(var(--pf-accent-soft))] [10.5px]"
-          >default</span>
+            >default</span
+          >
         </div>
         <div
           mt="[4px]"
@@ -67,7 +72,9 @@ defineEmits<{
           text="[11.5px]"
           truncate
           :title="`${connection.host}:${connection.port}/${connection.database}`"
-        >{{ connection.host }}:{{ connection.port }}/{{ connection.database }}</div>
+        >
+          {{ connection.host }}:{{ connection.port }}/{{ connection.database }}
+        </div>
       </div>
       <button
         type="button"
@@ -101,7 +108,8 @@ defineEmits<{
         class="bg-pf-accent-bright/10"
         text="[rgb(var(--pf-accent-soft))]"
         title="Fails instead of connecting without TLS (certificate not verified)"
-      >TLS required</span>
+        >TLS required</span
+      >
       <span
         v-else
         shrink-0
@@ -111,7 +119,8 @@ defineEmits<{
         bg-pf-hover
         text-pf-muted
         title="Uses TLS when the server offers it, plain text otherwise"
-      >TLS preferred</span>
+        >TLS preferred</span
+      >
       <span v-if="connection.username" text-pf-label truncate>{{ connection.username }}</span>
       <div flex-1></div>
       <span v-if="openTabs" shrink-0 text-pf-muted>{{ openTabs }} {{ openTabs === 1 ? "tab" : "tabs" }} open</span>

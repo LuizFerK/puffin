@@ -22,7 +22,11 @@ defineEmits<{ select: [] }>()
     text-left
     cursor-pointer
     transition-colors
-    :class="selected ? 'border-emerald-500/60 bg-emerald-500/6' : 'border-pf-line bg-transparent hover:border-pf-edge hover:bg-pf-hover/50'"
+    :class="
+      selected
+        ? 'border-emerald-500/60 bg-emerald-500/6'
+        : 'border-pf-line bg-transparent hover:border-pf-edge hover:bg-pf-hover/50'
+    "
     @click="$emit('select')"
   >
     <div w-full h-17 rounded-6px overflow-hidden border border-solid class="border-pf-overlay/6">

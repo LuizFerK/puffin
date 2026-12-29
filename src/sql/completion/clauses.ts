@@ -60,9 +60,7 @@ const BY_CLAUSES: Record<string, Clause> = {
 
 /** `a IS [NOT] DISTINCT FROM b`: a comparison, not a FROM clause. `p` points at FROM. */
 const isDistinctFrom = (lv: Token[], p: number) =>
-  isWord(lv[p - 1], "DISTINCT") &&
-  (isWord(lv[p - 2], "IS") ||
-    (isWord(lv[p - 2], "NOT") && isWord(lv[p - 3], "IS")))
+  isWord(lv[p - 1], "DISTINCT") && (isWord(lv[p - 2], "IS") || (isWord(lv[p - 2], "NOT") && isWord(lv[p - 3], "IS")))
 
 /** Clause introduced by the keyword at `p`, looking at its neighbours for multi-word forms. */
 export function clauseOf(lv: Token[], p: number): Clause | null {
@@ -84,9 +82,7 @@ export function clauseOf(lv: Token[], p: number): Clause | null {
       if (isWord(prev, "FOR")) return null
       return isWord(prev, "DO") ? "doUpdate" : "update"
     case "TABLE":
-      return isWord(prev, "ALTER", "DROP", "TRUNCATE", "LOCK")
-        ? "tableName"
-        : null
+      return isWord(prev, "ALTER", "DROP", "TRUNCATE", "LOCK") ? "tableName" : null
     default:
       return SIMPLE_CLAUSES[token.upper] ?? null
   }

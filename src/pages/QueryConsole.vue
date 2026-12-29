@@ -16,17 +16,39 @@ import { destructiveStatement } from "../sql/completion"
 import { analyzedStatement } from "../sql/explain/rewrite"
 
 const {
-  tabs, closedTabs, activeTab, loadError, saveError, loadWorkspace, startOverWorkspace, flushWorkspace,
-  openTab, selectTab, closeTab, restoreTab, clearClosedTabs, setTabConnection, setTabDatabase, setQueryText, setTabSavedQuery,
+  tabs,
+  closedTabs,
+  activeTab,
+  loadError,
+  saveError,
+  loadWorkspace,
+  startOverWorkspace,
+  flushWorkspace,
+  openTab,
+  selectTab,
+  closeTab,
+  restoreTab,
+  clearClosedTabs,
+  setTabConnection,
+  setTabDatabase,
+  setQueryText,
+  setTabSavedQuery,
   resolveConnectTarget,
-  executeQuery, beginTransaction, endTransaction, cancelQuery, loadCatalog, hasCellEdits, hasOpenTransaction,
-  selectResult, closeResult,
+  executeQuery,
+  beginTransaction,
+  endTransaction,
+  cancelQuery,
+  loadCatalog,
+  hasCellEdits,
+  hasOpenTransaction,
+  selectResult,
+  closeResult,
 } = useConsoleStore()
 const { groupedConnections, colorOf } = useConnectionStore()
 const connectionOptions = computed(() => [
   { value: "", label: "No connection" },
-  ...Object.entries(groupedConnections.value).flatMap(
-    ([group, entries]) => entries.map(conn => ({ value: conn.id, label: conn.name, group, color: colorOf(conn) })),
+  ...Object.entries(groupedConnections.value).flatMap(([group, entries]) =>
+    entries.map((conn) => ({ value: conn.id, label: conn.name, group, color: colorOf(conn) })),
   ),
 ])
 const { savedQueries, loadQueries, addQuery, updateQuery, formatQuery } = useQueryStore()
@@ -43,10 +65,14 @@ const databaseOptions = computed(() => {
 
 // The schema is read again on opening the console and when a tab changes target, so changes made
 // elsewhere show up; moving between tabs reuses what was already read
-watch(() => [activeTab.value, activeTab.value?.params.value] as const, (current, previous) => {
-  const [tab] = current
-  if (tab) loadCatalog(tab, !previous || previous[0] === tab)
-}, { immediate: true })
+watch(
+  () => [activeTab.value, activeTab.value?.params.value] as const,
+  (current, previous) => {
+    const [tab] = current
+    if (tab) loadCatalog(tab, !previous || previous[0] === tab)
+  },
+  { immediate: true },
+)
 
 const setAsideAt = ref("")
 const startOverError = ref("")
@@ -115,11 +141,19 @@ const discardAction = shallowRef<{ message: string; run: () => void } | null>(nu
 const destructiveRun = shallowRef<{ title: string; message: string; run: () => void } | null>(null)
 const { confirmDestructive, explain, updateExplain } = useSettingsStore()
 
+function acceptDiscard() {
+  discardAction.value?.run()
+  discardAction.value = null
+}
+
+function acceptDestructiveRun() {
+  destructiveRun.value?.run()
+  destructiveRun.value = null
+}
+
 // Asks before `action` throws away the tab's pending cell edits and, when it ends the tab's session,
 // its open transaction
-function confirmDiscard(
-  tab: ConsoleTab, action: string, endsSession: boolean, run: (confirmed: boolean) => void,
-) {
+function confirmDiscard(tab: ConsoleTab, action: string, endsSession: boolean, run: (confirmed: boolean) => void) {
   const lost = [
     hasCellEdits(tab) && "pending cell edits",
     endsSession && hasOpenTransaction(tab) && "open transaction (rolling back its uncommitted changes)",
@@ -142,10 +176,16 @@ function requestCloseResult(tab: ConsoleTab, id: number) {
   confirmDiscard(tab, "Closing this result", false, (confirmed) => closeResult(tab, id, confirmed))
 }
 
-const tabItems = computed(() => tabs.value.map((tab) => ({
-  id: tab.id, tab, title: connectionName(tab),
-  closable: true, closeDisabled: tab.isBusy.value, closeLabel: `Close query ${tab.number}`,
-})))
+const tabItems = computed(() =>
+  tabs.value.map((tab) => ({
+    id: tab.id,
+    tab,
+    title: connectionName(tab),
+    closable: true,
+    closeDisabled: tab.isBusy.value,
+    closeLabel: `Close query ${tab.number}`,
+  })),
+)
 
 function requestCloseById(id: string | number) {
   const tab = tabs.value.find((entry) => entry.id === id)
@@ -210,23 +250,31 @@ const exCommands: ConsoleExCommand[] = [
 function requestExecute(id: string, queries?: string[], explain?: ExplainMode) {
   const tab = tabs.value.find((entry) => entry.id === id)
   if (!tab || tab.isBusy.value || queries?.length === 0 || (explain && !queries)) return
-  const run = () => confirmDiscard(tab, "Running a new query", false, (confirmed) => {
-    void executeQuery(tab, queries, confirmed, explain)
-  })
+  const run = () =>
+    confirmDiscard(tab, "Running a new query", false, (confirmed) => {
+      void executeQuery(tab, queries, confirmed, explain)
+    })
   // An Explain only runs a statement that is already an EXPLAIN ANALYZE. An Analyze rolls back what it
   // changed, but until then it locks and writes every row it touches, so it still asks.
   const runs = (sql: string) => explain !== "plan" || analyzedStatement(sql) !== null
-  const verb = !confirmDestructive.value ? null
-    : queries ? queries.filter(runs).map(destructiveStatement).find(Boolean) ?? null : destructiveStatement(tab.queryText.value)
+  const verb = !confirmDestructive.value
+    ? null
+    : queries
+      ? (queries.filter(runs).map(destructiveStatement).find(Boolean) ?? null)
+      : destructiveStatement(tab.queryText.value)
   if (!verb) return run()
-  const analyzing = explain === "analyze"
-    ? " Analyze rolls it back afterwards, but it locks and rewrites those rows while it runs." : ""
-  destructiveRun.value = verb === "TRUNCATE"
-    ? { title: "Run TRUNCATE?", message: `TRUNCATE removes every row from the table.${analyzing}`, run }
-    : {
-        title: `${verb} without WHERE`,
-        message: `This ${verb} has no WHERE clause and will affect every row in the table.${analyzing}`, run,
-      }
+  const analyzing =
+    explain === "analyze"
+      ? " Analyze rolls it back afterwards, but it locks and rewrites those rows while it runs."
+      : ""
+  destructiveRun.value =
+    verb === "TRUNCATE"
+      ? { title: "Run TRUNCATE?", message: `TRUNCATE removes every row from the table.${analyzing}`, run }
+      : {
+          title: `${verb} without WHERE`,
+          message: `This ${verb} has no WHERE clause and will affect every row in the table.${analyzing}`,
+          run,
+        }
 }
 
 const formatError = ref("")
@@ -244,7 +292,9 @@ async function onFormatQuery(id: string) {
 }
 
 // A format error describes the text it failed on, so it goes away once that text changes
-watch([activeTab, () => activeTab.value?.queryText.value], () => { formatError.value = "" })
+watch([activeTab, () => activeTab.value?.queryText.value], () => {
+  formatError.value = ""
+})
 
 const tabToSave = shallowRef<ConsoleTab | null>(null)
 const saveName = ref("")
@@ -282,8 +332,11 @@ async function saveToCollection(asNew = savesAsNew.value) {
   if (!tab || !name) return
   const conn = tab.connection.value
   const query = {
-    name, connectionName: conn ? connectionLabel(conn) : "No connection", database: tab.params.value?.database,
-    date: new Date().toISOString().split("T")[0], code: tab.queryText.value,
+    name,
+    connectionName: conn ? connectionLabel(conn) : "No connection",
+    database: tab.params.value?.database,
+    date: new Date().toISOString().split("T")[0],
+    code: tab.queryText.value,
   }
   collectionError.value = ""
   try {
@@ -314,7 +367,8 @@ const EXPLAIN_MODES: Record<ExplainMode, { label: string; icon: string; title: s
   analyze: {
     label: "Analyze",
     icon: "i-lucide-gauge",
-    title: "EXPLAIN ANALYZE: runs the statement to measure its plan, then rolls back what it changed. Sequences still advance.",
+    title:
+      "EXPLAIN ANALYZE: runs the statement to measure its plan, then rolls back what it changed. Sequences still advance.",
   },
 }
 
@@ -333,9 +387,27 @@ const explainMenuItems = computed<ContextMenuItem[]>(() => {
   const busy = activeTab.value?.isBusy.value ?? true
   const toggle = (key: "buffers" | "verbose" | "settings") => () => updateExplain({ [key]: !explain.value[key] })
   return [
-    { label: "Explain", hint: "plans only", icon: EXPLAIN_MODES.plan.icon, disabled: busy, action: () => runExplain("plan") },
-    { label: "Analyze", hint: "runs, then rolls back", icon: EXPLAIN_MODES.analyze.icon, disabled: busy, action: () => runExplain("analyze") },
-    { label: "BUFFERS", hint: "with Analyze", checked: explain.value.buffers, separated: true, action: toggle("buffers") },
+    {
+      label: "Explain",
+      hint: "plans only",
+      icon: EXPLAIN_MODES.plan.icon,
+      disabled: busy,
+      action: () => runExplain("plan"),
+    },
+    {
+      label: "Analyze",
+      hint: "runs, then rolls back",
+      icon: EXPLAIN_MODES.analyze.icon,
+      disabled: busy,
+      action: () => runExplain("analyze"),
+    },
+    {
+      label: "BUFFERS",
+      hint: "with Analyze",
+      checked: explain.value.buffers,
+      separated: true,
+      action: toggle("buffers"),
+    },
     { label: "VERBOSE", hint: "output columns", checked: explain.value.verbose, action: toggle("verbose") },
     { label: "SETTINGS", hint: "PostgreSQL 12+", checked: explain.value.settings, action: toggle("settings") },
   ]
@@ -361,8 +433,8 @@ const closedMenuItems = computed<ContextMenuItem[]>(() => [
 const tabColor = (tab: ConsoleTab) => (tab.connection.value ? colorOf(tab.connection.value) : "rgb(var(--pf-dim))")
 
 // Changes made inside the open transaction, as the output logged them
-const uncommittedCount = computed(() =>
-  activeTab.value?.output.entries.value.filter((entry) => entry.fate === "uncommitted").length ?? 0,
+const uncommittedCount = computed(
+  () => activeTab.value?.output.entries.value.filter((entry) => entry.fate === "uncommitted").length ?? 0,
 )
 
 // How the tab's last run went, shown over the editor
@@ -391,9 +463,11 @@ function connectionName(tab: ConsoleTab) {
       <div flex gap-2>
         <Button variant="secondary" @click="loadWorkspace">Retry</Button>
         <Button
-          variant="danger" title="Moves the unreadable file aside, next to the new one, and opens an empty console"
+          variant="danger"
+          title="Moves the unreadable file aside, next to the new one, and opens an empty console"
           @click="startOver"
-        >Start Over</Button>
+          >Start Over</Button
+        >
       </div>
     </div>
 
@@ -405,33 +479,72 @@ function connectionName(tab: ConsoleTab) {
       <div class="h-[42px]" relative flex items-end gap-0.5 px-3 bg-pf-chrome shrink-0>
         <div absolute inset-x-0 bottom-0 h-px bg-pf-line />
         <Tabs
-          class="flex-1" label="Console tabs" :items="tabItems" :active="activeTab.id"
-          @select="(id) => selectTab(String(id))" @close="requestCloseById"
+          class="flex-1"
+          label="Console tabs"
+          :items="tabItems"
+          :active="activeTab.id"
+          @select="(id) => selectTab(String(id))"
+          @close="requestCloseById"
         >
           <template #tab="{ item: { tab } }">
             <span class="w-[7px] h-[7px]" rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
             Query {{ tab.number }}
-            <span class="px-[5px] text-[10px] leading-[14px]"
+            <span
+              class="px-[5px] text-[10px] leading-[14px]"
               v-if="hasOpenTransaction(tab)"
-               py-px rounded font-semibold
-              :class="tab.transaction.value === 'failed' ? 'bg-red-400/12 text-red-400' : 'bg-amber-400/12 text-amber-400'"
+              py-px
+              rounded
+              font-semibold
+              :class="
+                tab.transaction.value === 'failed' ? 'bg-red-400/12 text-red-400' : 'bg-amber-400/12 text-amber-400'
+              "
               title="Open transaction"
-            >TX</span>
-            <span class="text-[13px]" v-if="tab.isExecuting.value" i-lucide-loader-circle animate-spin text-emerald-400 />
+              >TX</span
+            >
+            <span
+              class="text-[13px]"
+              v-if="tab.isExecuting.value"
+              i-lucide-loader-circle
+              animate-spin
+              text-emerald-400
+            />
           </template>
           <template #end>
             <button
-              type="button" title="New tab" aria-label="New tab" class="icon-button icon-button--small mb-[3px]" ml-1 shrink-0
+              type="button"
+              title="New tab"
+              aria-label="New tab"
+              class="icon-button icon-button--small mb-[3px]"
+              ml-1
+              shrink-0
               @click="openTab()"
             >
               <span class="text-[15px]" i-lucide-plus />
             </button>
           </template>
         </Tabs>
-        <button class="text-[11.5px]"
-          v-if="closedTabs.length" type="button" title="Closed tabs" aria-label="Closed tabs" aria-haspopup="menu"
-          relative h-7 mb-1.5 px-2 flex items-center gap-1.5 shrink-0 rounded-md text-pf-label
-          bg-transparent hover:bg-pf-hover hover:text-pf-text cursor-pointer transition-colors
+        <button
+          class="text-[11.5px]"
+          v-if="closedTabs.length"
+          type="button"
+          title="Closed tabs"
+          aria-label="Closed tabs"
+          aria-haspopup="menu"
+          relative
+          h-7
+          mb-1.5
+          px-2
+          flex
+          items-center
+          gap-1.5
+          shrink-0
+          rounded-md
+          text-pf-label
+          bg-transparent
+          hover:bg-pf-hover
+          hover:text-pf-text
+          cursor-pointer
+          transition-colors
           @click="openClosedMenu"
         >
           <span class="text-[15px]" i-lucide-rotate-ccw />
@@ -443,25 +556,43 @@ function connectionName(tab: ConsoleTab) {
       <div flex flex-wrap items-center gap-2.5 px-4 py-2.5 bg-pf-surface border-b border-solid border-pf-line shrink-0>
         <button
           v-if="!activeTab.isExecuting.value"
-          type="button" class="run-button"
+          type="button"
+          class="run-button"
           :disabled="activeTab.isBusy.value"
           title="Run the statement under the cursor, or the selection (Ctrl + Enter)"
           @click="requestExecute(activeTab.id, editorRef?.getQueriesToRun())"
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <polygon points="6 3 20 12 6 21 6 3" />
+          </svg>
           Run
         </button>
         <button
-          v-else type="button" class="run-button run-button--cancel"
-          title="Cancel the running query" @click="cancelQuery(activeTab)"
+          v-else
+          type="button"
+          class="run-button run-button--cancel"
+          title="Cancel the running query"
+          @click="cancelQuery(activeTab)"
         >
           <span class="text-[13px]" i-lucide-square />
           Cancel
         </button>
         <!-- Split button: the left part repeats the last mode, the arrow opens the modes and options -->
-        <div class="rounded-[7px]" ref="explainGroup" flex h-8 shrink-0 border border-solid border-pf-edge overflow-hidden>
+        <div
+          class="rounded-[7px]"
+          ref="explainGroup"
+          flex
+          h-8
+          shrink-0
+          border
+          border-solid
+          border-pf-edge
+          overflow-hidden
+        >
           <button
-            type="button" class="split-part px-[11px] gap-[7px]" text-pf-text
+            type="button"
+            class="split-part px-[11px] gap-[7px]"
+            text-pf-text
             :disabled="activeTab.isBusy.value"
             :title="`${EXPLAIN_MODES[lastExplain].title} (Ctrl + Shift + Enter)`"
             @click="runExplain(lastExplain)"
@@ -470,8 +601,14 @@ function connectionName(tab: ConsoleTab) {
             {{ EXPLAIN_MODES[lastExplain].label }}
           </button>
           <button
-            type="button" class="split-part split-part--menu" w-7 justify-center text-pf-muted
-            title="Explain options" aria-label="Explain options" aria-haspopup="menu"
+            type="button"
+            class="split-part split-part--menu"
+            w-7
+            justify-center
+            text-pf-muted
+            title="Explain options"
+            aria-label="Explain options"
+            aria-haspopup="menu"
             @click="openExplainMenu"
           >
             <span class="text-[13px]" i-lucide-chevron-down />
@@ -481,13 +618,25 @@ function connectionName(tab: ConsoleTab) {
         <div w-px h-5 mx-0.5 bg-pf-divider shrink-0 />
 
         <div
-          class="target-pill rounded-[7px]" flex items-center h-8 pl-1 pr-0.5 shrink-0 border border-solid border-pf-edge bg-pf-bg
+          class="target-pill rounded-[7px]"
+          flex
+          items-center
+          h-8
+          pl-1
+          pr-0.5
+          shrink-0
+          border
+          border-solid
+          border-pf-edge
+          bg-pf-bg
           title="Connection and database for this tab"
         >
           <Select
             :key="activeTab.id"
             aria-label="Connection for this tab"
-            compact ghost :no-chevron="Boolean(activeTab.params.value)"
+            compact
+            ghost
+            :no-chevron="Boolean(activeTab.params.value)"
             :model-value="activeTab.connection.value?.id ?? ''"
             :options="connectionOptions"
             :disabled="activeTab.isBusy.value"
@@ -499,7 +648,8 @@ function connectionName(tab: ConsoleTab) {
               :key="`${activeTab.id}-database`"
               class="target-database"
               aria-label="Database for this tab"
-              compact ghost
+              compact
+              ghost
               :model-value="activeTab.params.value.database"
               :options="databaseOptions"
               :disabled="activeTab.isBusy.value"
@@ -507,59 +657,100 @@ function connectionName(tab: ConsoleTab) {
             />
           </template>
         </div>
-        <span class="text-[11.5px]"
+        <span
+          class="text-[11.5px]"
           v-if="activeTab.connectionId.value && !activeTab.connection.value"
-          flex items-center gap-1.5 text-amber-400 shrink-0
+          flex
+          items-center
+          gap-1.5
+          text-amber-400
+          shrink-0
         >
           <span i-lucide-triangle-alert />
           Connection removed
         </span>
 
         <div flex-1 min-w-0 flex justify-end>
-          <span class="text-[11.5px]" v-if="formatError" text-red-400 truncate :title="formatError">{{ formatError }}</span>
+          <span class="text-[11.5px]" v-if="formatError" text-red-400 truncate :title="formatError">{{
+            formatError
+          }}</span>
         </div>
 
         <template v-if="activeTab.connection.value">
           <button
-            v-if="!hasOpenTransaction(activeTab)" type="button" class="outline-button"
+            v-if="!hasOpenTransaction(activeTab)"
+            type="button"
+            class="outline-button"
             title="Begin a transaction: statements stay uncommitted until you commit or roll back"
-            :disabled="activeTab.isBusy.value" @click="beginTransaction(activeTab)"
+            :disabled="activeTab.isBusy.value"
+            @click="beginTransaction(activeTab)"
           >
             <span class="text-[14px]" i-lucide-git-branch-plus />
             Begin
           </button>
-          <div class="rounded-[7px]"
+          <div
+            class="rounded-[7px]"
             v-else
-            flex items-center gap-2 h-8 pl-2.5 pr-1 shrink-0 border border-solid
-            :class="activeTab.transaction.value === 'active' ? 'border-amber-400/28 bg-amber-400/6' : 'border-red-400/28 bg-red-400/6'"
-            :title="activeTab.transaction.value === 'active'
-              ? 'Statements run inside a transaction until you commit or roll it back'
-              : 'A statement failed inside the transaction; only a rollback is possible'"
+            flex
+            items-center
+            gap-2
+            h-8
+            pl-2.5
+            pr-1
+            shrink-0
+            border
+            border-solid
+            :class="
+              activeTab.transaction.value === 'active'
+                ? 'border-amber-400/28 bg-amber-400/6'
+                : 'border-red-400/28 bg-red-400/6'
+            "
+            :title="
+              activeTab.transaction.value === 'active'
+                ? 'Statements run inside a transaction until you commit or roll it back'
+                : 'A statement failed inside the transaction; only a rollback is possible'
+            "
           >
             <span
-              w-1.5 h-1.5 rounded-full shrink-0
+              w-1.5
+              h-1.5
+              rounded-full
+              shrink-0
               :class="activeTab.transaction.value === 'active' ? 'bg-amber-400' : 'bg-red-400'"
             />
-            <span class="text-[11px] tracking-[0.04em]"
-               font-semibold whitespace-nowrap
+            <span
+              class="text-[11px] tracking-[0.04em]"
+              font-semibold
+              whitespace-nowrap
               :class="activeTab.transaction.value === 'active' ? 'text-amber-400' : 'text-red-400'"
-            >{{ activeTab.transaction.value === 'active' ? "IN TRANSACTION" : "TRANSACTION FAILED" }}</span>
-            <span class="text-[11px]"
-              v-if="uncommittedCount" whitespace-nowrap
+              >{{ activeTab.transaction.value === "active" ? "IN TRANSACTION" : "TRANSACTION FAILED" }}</span
+            >
+            <span
+              class="text-[11px]"
+              v-if="uncommittedCount"
+              whitespace-nowrap
               :class="activeTab.transaction.value === 'active' ? 'text-[#B4A77A]' : 'text-[#C09090]'"
               :title="`${uncommittedCount} ${uncommittedCount === 1 ? 'statement' : 'statements'} changed data inside this transaction`"
-            >{{ uncommittedCount }} {{ activeTab.transaction.value === 'active' ? "uncommitted" : "lost on rollback" }}</span>
+              >{{ uncommittedCount }}
+              {{ activeTab.transaction.value === "active" ? "uncommitted" : "lost on rollback" }}</span
+            >
             <button
-              v-if="activeTab.transaction.value === 'active'" type="button" class="tx-button tx-button--commit" ml-1
-              :disabled="activeTab.isBusy.value" @click="endTransaction(activeTab, true)"
+              v-if="activeTab.transaction.value === 'active'"
+              type="button"
+              class="tx-button tx-button--commit"
+              ml-1
+              :disabled="activeTab.isBusy.value"
+              @click="endTransaction(activeTab, true)"
             >
               <span class="text-[12px]" i-lucide-check />
               Commit
             </button>
             <button
-              type="button" class="tx-button tx-button--rollback"
+              type="button"
+              class="tx-button tx-button--rollback"
               :class="activeTab.transaction.value === 'active' ? '' : 'ml-1'"
-              :disabled="activeTab.isBusy.value" @click="endTransaction(activeTab, false)"
+              :disabled="activeTab.isBusy.value"
+              @click="endTransaction(activeTab, false)"
             >
               <span class="text-[12px]" i-lucide-undo-2 />
               Rollback
@@ -568,11 +759,20 @@ function connectionName(tab: ConsoleTab) {
         </template>
 
         <div flex gap-0.5 shrink-0>
-          <button type="button" class="icon-button" title="Format SQL" aria-label="Format SQL" @click="onFormatQuery(activeTab.id)">
+          <button
+            type="button"
+            class="icon-button"
+            title="Format SQL"
+            aria-label="Format SQL"
+            @click="onFormatQuery(activeTab.id)"
+          >
             <span class="text-[15px]" i-lucide-align-left />
           </button>
           <button
-            type="button" class="icon-button" title="Save to Collection" aria-label="Save to Collection"
+            type="button"
+            class="icon-button"
+            title="Save to Collection"
+            aria-label="Save to Collection"
             @click="activeTab && openSaveModal(activeTab)"
           >
             <span class="text-[15px]" i-lucide-bookmark />
@@ -583,10 +783,16 @@ function connectionName(tab: ConsoleTab) {
       <div ref="editorTop" />
       <QueryEditor
         ref="editorRef"
-        :tab-id="activeTab.id" :tab-ids="tabIds" :model-value="activeTab.queryText.value"
-        :schema="activeTab.schema.value" :height="editorHeight"
-        :ex-commands="exCommands" :runs="activeTab.lastRuns.value"
-        @update:model-value="setQueryText" @execute="requestExecute" @format-query="onFormatQuery"
+        :tab-id="activeTab.id"
+        :tab-ids="tabIds"
+        :model-value="activeTab.queryText.value"
+        :schema="activeTab.schema.value"
+        :height="editorHeight"
+        :ex-commands="exCommands"
+        :runs="activeTab.lastRuns.value"
+        @update:model-value="setQueryText"
+        @execute="requestExecute"
+        @format-query="onFormatQuery"
         @explain="(id, queries) => requestExecute(id, queries, lastExplain)"
       >
         <template #overlay>
@@ -596,12 +802,19 @@ function connectionName(tab: ConsoleTab) {
             <span
               v-if="uncommittedCount"
               :class="activeTab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
-            >● {{ activeTab.transaction.value === 'failed' ? "aborted" : "uncommitted" }}</span>
+              >● {{ activeTab.transaction.value === "failed" ? "aborted" : "uncommitted" }}</span
+            >
           </div>
         </template>
         <template #divider>
           <div
-            relative h-px shrink-0 bg-pf-line hover:bg-emerald-400 transition-colors cursor-row-resize
+            relative
+            h-px
+            shrink-0
+            bg-pf-line
+            hover:bg-emerald-400
+            transition-colors
+            cursor-row-resize
             :class="isDragging ? '!bg-emerald-400' : ''"
             @mousedown.prevent="startDrag"
           >
@@ -610,14 +823,27 @@ function connectionName(tab: ConsoleTab) {
         </template>
       </QueryEditor>
       <ConsoleTabResults
-        :key="activeTab.id" :tab="activeTab"
+        :key="activeTab.id"
+        :tab="activeTab"
         @append-sql="(sql) => editorRef?.appendText(sql)"
         @select-result="(id) => requestSelectResult(activeTab!, id)"
         @close-result="(id) => requestCloseResult(activeTab!, id)"
       />
-      <footer class="text-[11px]"
-        h-7 shrink-0 flex items-center gap-4 px-4 border-t border-solid border-pf-line bg-pf-chrome text-pf-label
-        whitespace-nowrap overflow-hidden
+      <footer
+        class="text-[11px]"
+        h-7
+        shrink-0
+        flex
+        items-center
+        gap-4
+        px-4
+        border-t
+        border-solid
+        border-pf-line
+        bg-pf-chrome
+        text-pf-label
+        whitespace-nowrap
+        overflow-hidden
       >
         <template v-if="activeTab.connection.value && activeTab.params.value">
           <span flex items-center gap-1.5 min-w-0>
@@ -626,7 +852,10 @@ function connectionName(tab: ConsoleTab) {
           </span>
           <span truncate>{{ activeTab.params.value.host }}:{{ activeTab.params.value.port }}</span>
           <span class="gap-[5px]" flex items-center shrink-0>
-            <span class="text-[12px]" :class="activeTab.connection.value.ssl ? 'i-lucide-lock' : 'i-lucide-lock-open'" />
+            <span
+              class="text-[12px]"
+              :class="activeTab.connection.value.ssl ? 'i-lucide-lock' : 'i-lucide-lock-open'"
+            />
             {{ activeTab.connection.value.ssl ? "TLS" : "No TLS" }}
           </span>
         </template>
@@ -657,7 +886,7 @@ function connectionName(tab: ConsoleTab) {
       <p text-sm text-gray-400>{{ discardAction?.message }}</p>
       <template #footer>
         <Button variant="secondary" @click="discardAction = null">Cancel</Button>
-        <Button variant="danger" @click="discardAction?.run(); discardAction = null">Discard and Continue</Button>
+        <Button variant="danger" @click="acceptDiscard">Discard and Continue</Button>
       </template>
     </Modal>
 
@@ -665,7 +894,7 @@ function connectionName(tab: ConsoleTab) {
       <p text-sm text-gray-400>{{ destructiveRun?.message }}</p>
       <template #footer>
         <Button variant="secondary" @click="destructiveRun = null">Cancel</Button>
-        <Button variant="danger" @click="destructiveRun?.run(); destructiveRun = null">Run Anyway</Button>
+        <Button variant="danger" @click="acceptDestructiveRun">Run Anyway</Button>
       </template>
     </Modal>
 
@@ -674,21 +903,32 @@ function connectionName(tab: ConsoleTab) {
         <div flex flex-col gap-2>
           Save As
           <Select
-            :model-value="saveTarget" :options="saveTargetOptions" aria-label="Save as"
+            :model-value="saveTarget"
+            :options="saveTargetOptions"
+            aria-label="Save as"
             @update:model-value="selectSaveTarget"
           />
         </div>
         <label flex flex-col gap-2>
           Query Name
           <input
-            v-model="saveName" type="text" placeholder="e.g. All users"
-            bg-transparent border border-gray-800 rounded px-3 py-2 text-gray-200
+            v-model="saveName"
+            type="text"
+            placeholder="e.g. All users"
+            bg-transparent
+            border
+            border-gray-800
+            rounded
+            px-3
+            py-2
+            text-gray-200
             @keyup.enter="saveToCollection()"
           />
         </label>
         <p v-if="overwritten && !savesAsNew" text-xs text-gray-500>
           Replaces the saved SQL, connection and database of
-          <span font-semibold text-gray-300>{{ overwritten.name }}</span>.
+          <span font-semibold text-gray-300>{{ overwritten.name }}</span
+          >.
         </p>
         <p v-else-if="overwritten" text-xs text-gray-500>
           The name changed, so Save adds a new query. Overwrite renames
@@ -749,7 +989,9 @@ function connectionName(tab: ConsoleTab) {
   background: rgb(var(--pf-raised));
   font: inherit;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .split-part--menu {
@@ -774,7 +1016,9 @@ function connectionName(tab: ConsoleTab) {
   font: inherit;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .outline-button:hover:not(:disabled) {
@@ -834,7 +1078,9 @@ function connectionName(tab: ConsoleTab) {
   background: transparent;
   color: rgb(var(--pf-muted));
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .icon-button--small {

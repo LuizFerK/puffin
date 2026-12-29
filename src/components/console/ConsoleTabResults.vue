@@ -13,7 +13,8 @@ defineEmits<{
   "select-result": [id: number | null]
   "close-result": [id: number]
 }>()
-const { results, queryError, isExecuting, edits, output, resultView, resultEntries, selectedResult, resultReadOnly } = tab
+const { results, queryError, isExecuting, edits, output, resultView, resultEntries, selectedResult, resultReadOnly } =
+  tab
 const { setResultPinned } = useConsoleStore()
 provide(RESULT_EDITS_KEY, edits)
 
@@ -25,7 +26,9 @@ async function copyCell(e: MouseEvent, value: unknown) {
   await navigator.clipboard.writeText(formatCellValue(value as CellValue))
   copyTooltip.value = point
   clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => { copyTooltip.value = null }, 1500)
+  copyTimer = setTimeout(() => {
+    copyTooltip.value = null
+  }, 1500)
 }
 
 onBeforeUnmount(() => clearTimeout(copyTimer))
@@ -43,17 +46,33 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :read-only-reason="resultReadOnly"
     :in-transaction="tab.transaction.value !== 'idle'"
     @copy-cell="copyCell"
-    @update:view="(view) => { tab.resultView.value = view }"
+    @update:view="
+      (view) => {
+        tab.resultView.value = view
+      }
+    "
     @clear-output="output.clear()"
     @append-sql="(sql) => $emit('append-sql', sql)"
     @select-result="(id) => $emit('select-result', id)"
     @pin-result="(id, pinned) => setResultPinned(tab, id, pinned)"
     @close-result="(id) => $emit('close-result', id)"
   />
-  <div class="text-[11.5px]"
+  <div
+    class="text-[11.5px]"
     v-if="copyTooltip"
-    fixed z-60 px-2 py-1 rounded-md border border-solid border-pf-edge bg-pf-raised text-emerald-400 font-medium
-    pointer-events-none shadow-lg
+    fixed
+    z-60
+    px-2
+    py-1
+    rounded-md
+    border
+    border-solid
+    border-pf-edge
+    bg-pf-raised
+    text-emerald-400
+    font-medium
+    pointer-events-none
+    shadow-lg
     :style="{ left: `${copyTooltip.x}px`, top: `${copyTooltip.y}px`, transform: 'translate(-50%, -100%)' }"
   >
     Copied!

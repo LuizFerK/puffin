@@ -3,6 +3,7 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use postgres_native_tls::MakeTlsConnector;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -10,10 +11,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use postgres_native_tls::MakeTlsConnector;
 use tokio_postgres::{config::SslMode, types::Type, AsyncMessage};
 
 mod console_workspace;
@@ -198,7 +198,11 @@ struct PgError {
 
 impl PgError {
     fn new(detail: impl Into<String>) -> Self {
-        PgError { detail: detail.into(), hint: None, code: None }
+        PgError {
+            detail: detail.into(),
+            hint: None,
+            code: None,
+        }
     }
 }
 
@@ -220,7 +224,11 @@ fn format_pg_error(e: &tokio_postgres::Error) -> PgError {
         };
     }
     let detail = error_chain(e);
-    PgError { hint: tls_hint(&detail), detail, code: None }
+    PgError {
+        hint: tls_hint(&detail),
+        detail,
+        code: None,
+    }
 }
 
 // tokio-postgres only names the error kind, the actual reason lives in the source chain
@@ -234,13 +242,18 @@ fn error_chain(e: &dyn std::error::Error) -> String {
 // Matches both tokio-postgres and libpq wording, so pg_dump and psql failures get the same hint
 fn tls_hint(detail: &str) -> Option<String> {
     let detail = detail.to_lowercase();
-    if detail.contains("server does not support tls") || detail.contains("server does not support ssl") {
+    if detail.contains("server does not support tls")
+        || detail.contains("server does not support ssl")
+    {
         return Some(
             "The server does not accept TLS connections. Enable ssl on the server or uncheck \"Require TLS\" for this connection."
                 .into(),
         );
     }
-    if detail.contains("tls handshake") || detail.contains("ssl error") || detail.contains("ssl syscall") {
+    if detail.contains("tls handshake")
+        || detail.contains("ssl error")
+        || detail.contains("ssl syscall")
+    {
         return Some(
             "The TLS handshake with the server failed. Check the server's ssl settings, or a proxy in between that may be terminating TLS."
                 .into(),
@@ -356,7 +369,10 @@ fn editable_table(
         .collect::<Option<Vec<usize>>>()
         .ok_or("Read-only: primary key not in result")?;
 
-    if !key_columns.iter().all(|&i| decode::is_keyable(columns[i].type_())) {
+    if !key_columns
+        .iter()
+        .all(|&i| decode::is_keyable(columns[i].type_()))
+    {
         return Err("Read-only: primary key type not supported".into());
     }
 
@@ -386,7 +402,10 @@ fn read_only_reason(
     tables: &[(u32, Result<EditableTable, String>)],
 ) -> Option<String> {
     if !decode::is_decodable(col.type_()) {
-        return Some(format!("Read-only: unsupported type {}", col.type_().name()));
+        return Some(format!(
+            "Read-only: unsupported type {}",
+            col.type_().name()
+        ));
     }
 
     let Some(source) = source else {
@@ -443,7 +462,12 @@ fn quote_ident(ident: &str) -> String {
 // `value` renders the text operand for each column given its 1-based parameter index.
 fn render_update_sql(update: &RowUpdate, value: impl Fn(&ColumnValue, usize) -> String) -> String {
     let assign = |c: &ColumnValue, i: usize| {
-        format!("{} = {}::text::{}", quote_ident(&c.column), value(c, i), c.data_type)
+        format!(
+            "{} = {}::text::{}",
+            quote_ident(&c.column),
+            value(c, i),
+            c.data_type
+        )
     };
 
     let assignments: Vec<String> = update
@@ -549,15 +573,19 @@ async fn connect_within(
         .unwrap_or_else(|_| {
             Err(PgError {
                 detail: format!("Timed out connecting to {target} after {timeout:?}"),
-                hint: Some("Check that the server is running and reachable from this machine.".into()),
+                hint: Some(
+                    "Check that the server is running and reachable from this machine.".into(),
+                ),
                 code: None,
             })
         })
 }
 
 // Drives the connection until it closes, passing its notices on when someone listens for them
-fn spawn_connection<S, T>(mut conn: tokio_postgres::Connection<S, T>, notices: Option<UnboundedSender<Notice>>)
-where
+fn spawn_connection<S, T>(
+    mut conn: tokio_postgres::Connection<S, T>,
+    notices: Option<UnboundedSender<Notice>>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -611,10 +639,7 @@ async fn establish(
 async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, PgError> {
     let start = Instant::now();
 
-    let statement = client
-        .prepare(sql)
-        .await
-        .map_err(|e| format_pg_error(&e))?;
+    let statement = client.prepare(sql).await.map_err(|e| format_pg_error(&e))?;
 
     // Commands without a result set report the rows they touched only in their command tag
     if statement.columns().is_empty() {
@@ -658,7 +683,8 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
     // The full count, so the UI can tell when only the first MAX_ROWS are shown
     let row_count = rows.len();
     let rows = &rows[..row_count.min(MAX_ROWS)];
-    let (column_meta, tables) = describe_result(statement.columns(), &catalog, &catalog_tables, rows);
+    let (column_meta, tables) =
+        describe_result(statement.columns(), &catalog, &catalog_tables, rows);
 
     Ok(QueryResult {
         columns,
@@ -682,7 +708,12 @@ async fn update_rows(
             .set
             .iter()
             .chain(edit.key.iter())
-            .map(|c| (&c.value as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT))
+            .map(|c| {
+                (
+                    &c.value as &(dyn tokio_postgres::types::ToSql + Sync),
+                    Type::TEXT,
+                )
+            })
             .collect();
 
         let rows = client
@@ -792,7 +823,10 @@ struct BackupFile {
 // The dbname goes through -d as a conninfo string, so a name containing `=` is never
 // mistaken for a connection string by libpq
 fn dbname_conninfo(database: &str) -> String {
-    format!("dbname='{}'", database.replace('\\', "\\\\").replace('\'', "\\'"))
+    format!(
+        "dbname='{}'",
+        database.replace('\\', "\\\\").replace('\'', "\\'")
+    )
 }
 
 fn restore_flags(mode: RestoreMode) -> Vec<String> {
@@ -802,7 +836,12 @@ fn restore_flags(mode: RestoreMode) -> Vec<String> {
     };
     clean
         .iter()
-        .chain(&["--no-owner", "--no-acl", "--single-transaction", "--verbose"])
+        .chain(&[
+            "--no-owner",
+            "--no-acl",
+            "--single-transaction",
+            "--verbose",
+        ])
         .map(|a| a.to_string())
         .collect()
 }
@@ -832,9 +871,19 @@ fn psql_args(database: &str) -> Vec<String> {
 fn backup_file_name(database: &str) -> String {
     let safe: String = database
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    format!("{}-{}.dump", safe, chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"))
+    format!(
+        "{}-{}.dump",
+        safe,
+        chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+    )
 }
 
 // Credentials travel through the environment so they never show up in the process list
@@ -861,7 +910,9 @@ fn spawn_error(bin: &str, e: std::io::Error) -> PgError {
     if e.kind() == std::io::ErrorKind::NotFound {
         return PgError {
             detail: format!("{} was not found", bin),
-            hint: Some("Install the PostgreSQL client tools and make sure they are on PATH.".into()),
+            hint: Some(
+                "Install the PostgreSQL client tools and make sure they are on PATH.".into(),
+            ),
             code: None,
         };
     }
@@ -876,7 +927,10 @@ fn failure_detail(tail: &VecDeque<String>) -> String {
         .map(String::as_str)
         .collect();
     if errors.is_empty() {
-        tail.iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+        tail.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
         errors.join("\n")
     }
@@ -911,10 +965,18 @@ async fn wait_child(bin: &str, mut child: Child, tail: VecDeque<String>) -> Resu
     }
     let detail = failure_detail(&tail);
     let hint = tls_hint(&detail).unwrap_or_else(|| format!("{} exited with {}", bin, status));
-    Err(PgError { detail, hint: Some(hint), code: None })
+    Err(PgError {
+        detail,
+        hint: Some(hint),
+        code: None,
+    })
 }
 
-async fn run_streaming(bin: &str, mut cmd: Command, on_log: &Channel<String>) -> Result<(), PgError> {
+async fn run_streaming(
+    bin: &str,
+    mut cmd: Command,
+    on_log: &Channel<String>,
+) -> Result<(), PgError> {
     let mut child = cmd.spawn().map_err(|e| spawn_error(bin, e))?;
     let tail = forward_stderr(child.stderr.take().expect("stderr is piped"), on_log).await;
     wait_child(bin, child, tail).await
@@ -943,11 +1005,17 @@ async fn restore_through_psql(
     on_log: &Channel<String>,
 ) -> Result<(), PgError> {
     let mut restore_cmd = pg_command("pg_restore", connection);
-    restore_cmd.args(script_restore_args(mode, path)).stdout(Stdio::piped());
+    restore_cmd
+        .args(script_restore_args(mode, path))
+        .stdout(Stdio::piped());
     let mut psql_cmd = pg_command("psql", connection);
-    psql_cmd.args(psql_args(&connection.database)).stdin(Stdio::piped());
+    psql_cmd
+        .args(psql_args(&connection.database))
+        .stdin(Stdio::piped());
 
-    let mut restore = restore_cmd.spawn().map_err(|e| spawn_error("pg_restore", e))?;
+    let mut restore = restore_cmd
+        .spawn()
+        .map_err(|e| spawn_error("pg_restore", e))?;
     let mut psql = psql_cmd.spawn().map_err(|e| spawn_error("psql", e))?;
 
     // A broken pipe here means psql stopped early, and its own exit status explains why
@@ -998,7 +1066,9 @@ async fn create_backup(
     connection: ConnectionParams,
     on_log: Channel<String>,
 ) -> Result<BackupFile, PgError> {
-    let path = backups_dir(&app).await?.join(backup_file_name(&connection.database));
+    let path = backups_dir(&app)
+        .await?
+        .join(backup_file_name(&connection.database));
 
     let mut cmd = pg_command("pg_dump", &connection);
     cmd.args(["-Fc", "--verbose", "-d"])
@@ -1011,14 +1081,31 @@ async fn create_backup(
         return Err(e);
     }
 
-    let size_bytes = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
-    Ok(BackupFile { path: path.to_string_lossy().into_owned(), size_bytes })
+    let size_bytes = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    Ok(BackupFile {
+        path: path.to_string_lossy().into_owned(),
+        size_bytes,
+    })
 }
 
 // DROP/CREATE DATABASE can't run while connected to the target, nor inside a transaction
-async fn recreate_database(connection: &ConnectionParams, on_log: &Channel<String>) -> Result<(), PgError> {
-    let maintenance_db = if connection.database == "postgres" { "template1" } else { "postgres" };
-    let client = connect(ConnectionParams { database: maintenance_db.into(), ..connection.clone() }).await?;
+async fn recreate_database(
+    connection: &ConnectionParams,
+    on_log: &Channel<String>,
+) -> Result<(), PgError> {
+    let maintenance_db = if connection.database == "postgres" {
+        "template1"
+    } else {
+        "postgres"
+    };
+    let client = connect(ConnectionParams {
+        database: maintenance_db.into(),
+        ..connection.clone()
+    })
+    .await?;
     let name = quote_ident(&connection.database);
 
     for sql in [
@@ -1026,7 +1113,10 @@ async fn recreate_database(connection: &ConnectionParams, on_log: &Channel<Strin
         format!("CREATE DATABASE {}", name),
     ] {
         let _ = on_log.send(format!("puffin: {}", sql));
-        client.batch_execute(&sql).await.map_err(|e| format_pg_error(&e))?;
+        client
+            .batch_execute(&sql)
+            .await
+            .map_err(|e| format_pg_error(&e))?;
     }
     Ok(())
 }
@@ -1038,7 +1128,10 @@ async fn restore_backup(
     mode: RestoreMode,
     on_log: Channel<String>,
 ) -> Result<(), PgError> {
-    let is_file = tokio::fs::metadata(&path).await.map(|m| m.is_file()).unwrap_or(false);
+    let is_file = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false);
     if !is_file {
         return Err(PgError {
             detail: format!("Backup file not found: {}", path),
@@ -1129,8 +1222,14 @@ mod tests {
             password: None,
             ssl: false,
         };
-        let error = connect_within(connection, Duration::from_millis(200), None).await.err().unwrap();
-        assert_eq!(error.detail, format!("Timed out connecting to 127.0.0.1:{port} after 200ms"));
+        let error = connect_within(connection, Duration::from_millis(200), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.detail,
+            format!("Timed out connecting to 127.0.0.1:{port} after 200ms")
+        );
     }
 
     #[test]
@@ -1192,13 +1291,31 @@ mod tests {
 
     #[test]
     fn restore_args_clean_only_when_replacing() {
-        let tail = ["--no-owner", "--no-acl", "--single-transaction", "--verbose", "-d", "dbname='app'", "/x.dump"];
+        let tail = [
+            "--no-owner",
+            "--no-acl",
+            "--single-transaction",
+            "--verbose",
+            "-d",
+            "dbname='app'",
+            "/x.dump",
+        ];
 
-        let replace: Vec<String> = ["--clean", "--if-exists"].iter().chain(&tail).map(|a| a.to_string()).collect();
-        assert_eq!(restore_args(RestoreMode::Replace, "app", "/x.dump"), replace);
+        let replace: Vec<String> = ["--clean", "--if-exists"]
+            .iter()
+            .chain(&tail)
+            .map(|a| a.to_string())
+            .collect();
+        assert_eq!(
+            restore_args(RestoreMode::Replace, "app", "/x.dump"),
+            replace
+        );
 
         let recreate: Vec<String> = tail.iter().map(|a| a.to_string()).collect();
-        assert_eq!(restore_args(RestoreMode::Recreate, "app", "/x.dump"), recreate);
+        assert_eq!(
+            restore_args(RestoreMode::Recreate, "app", "/x.dump"),
+            recreate
+        );
     }
 
     #[test]
@@ -1210,7 +1327,10 @@ mod tests {
 
     #[test]
     fn psql_args_stop_on_error() {
-        assert_eq!(psql_args("app"), ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", "dbname='app'"]);
+        assert_eq!(
+            psql_args("app"),
+            ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", "dbname='app'"]
+        );
     }
 
     #[test]
@@ -1233,14 +1353,20 @@ mod tests {
         let tokio_postgres = "error performing TLS handshake: server does not support TLS";
         let libpq = "pg_dump: error: connection to server at \"db\" (10.0.0.1), port 5432 failed: server does not support SSL, but SSL was required";
         for detail in [tokio_postgres, libpq] {
-            assert!(tls_hint(detail).unwrap().contains("uncheck \"Require TLS\""), "{detail}");
+            assert!(
+                tls_hint(detail)
+                    .unwrap()
+                    .contains("uncheck \"Require TLS\""),
+                "{detail}"
+            );
         }
     }
 
     #[test]
     fn tls_hint_explains_a_failed_handshake() {
         let tokio_postgres = "error performing TLS handshake: unexpected EOF";
-        let libpq = "psql: error: connection to server at \"db\" failed: SSL error: wrong version number";
+        let libpq =
+            "psql: error: connection to server at \"db\" failed: SSL error: wrong version number";
         for detail in [tokio_postgres, libpq] {
             assert!(tls_hint(detail).unwrap().contains("handshake"), "{detail}");
         }
@@ -1248,8 +1374,14 @@ mod tests {
 
     #[test]
     fn tls_hint_ignores_unrelated_errors() {
-        assert_eq!(tls_hint("error connecting to server: Connection refused (os error 111)"), None);
-        assert_eq!(tls_hint("password authentication failed for user \"admin\""), None);
+        assert_eq!(
+            tls_hint("error connecting to server: Connection refused (os error 111)"),
+            None
+        );
+        assert_eq!(
+            tls_hint("password authentication failed for user \"admin\""),
+            None
+        );
     }
 
     #[derive(Debug)]
@@ -1271,6 +1403,9 @@ mod tests {
     fn error_chain_includes_every_cause() {
         let cause = Chained("server does not support TLS", None);
         let error = Chained("error performing TLS handshake", Some(Box::new(cause)));
-        assert_eq!(error_chain(&error), "error performing TLS handshake: server does not support TLS");
+        assert_eq!(
+            error_chain(&error),
+            "error performing TLS handshake: server does not support TLS"
+        );
     }
 }

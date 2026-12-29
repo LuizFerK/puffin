@@ -17,9 +17,7 @@ export function formatDuration(ms: number): string {
 
 // Newest first, groups ordered by their latest backup. Keyed by connection id so two
 // connections sharing a name stay apart; the group shows the newest snapshotted name.
-export function groupBackupsByConnection(
-  backups: Backup[],
-): { id: string; name: string; backups: Backup[] }[] {
+export function groupBackupsByConnection(backups: Backup[]): { id: string; name: string; backups: Backup[] }[] {
   const groups = [...backups]
     .sort((a, b) => b.createdAt - a.createdAt)
     .reduce((acc, backup) => {

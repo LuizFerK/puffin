@@ -1,13 +1,7 @@
 import type { ColumnInfo, DatabaseSchema, TableInfo } from "../../types"
 import { clauseAt, clauseOf, type Clause } from "./clauses"
 import { ALIAS_STOPWORDS } from "./keywords"
-import {
-  groupOpenedBy,
-  levelTokens,
-  queryGroupOf,
-  type Group,
-  type Structure,
-} from "./statement"
+import { groupOpenedBy, levelTokens, queryGroupOf, type Group, type Structure } from "./statement"
 import { isIdentifier, isWord, type Token } from "./tokenizer"
 
 export interface TableRef {
@@ -64,8 +58,7 @@ export const tableRef = (fields: Partial<TableRef> = {}): TableRef => ({
   ...fields,
 })
 
-const isAliasToken = (t: Token | undefined) =>
-  isIdentifier(t) && !(t!.type === "word" && ALIAS_STOPWORDS.has(t!.upper))
+const isAliasToken = (t: Token | undefined) => isIdentifier(t) && !(t!.type === "word" && ALIAS_STOPWORDS.has(t!.upper))
 
 const column = (name: string, data_type = ""): ColumnInfo => ({
   name,
@@ -100,11 +93,8 @@ export function findTable(
   quoted = false,
 ): TableInfo | null {
   if (!db) return null
-  const matches = (tableIndex(db).get(name.toLowerCase()) ?? []).filter((t) =>
-    sameIdentifier(t.name, name, quoted),
-  )
-  if (schema)
-    return matches.find((t) => sameIdentifier(t.schema, schema, false)) ?? null
+  const matches = (tableIndex(db).get(name.toLowerCase()) ?? []).filter((t) => sameIdentifier(t.name, name, quoted))
+  if (schema) return matches.find((t) => sameIdentifier(t.schema, schema, false)) ?? null
 
   const rank = (t: TableInfo) => {
     const idx = db.search_path.indexOf(t.schema)
@@ -120,13 +110,8 @@ function findCte(ctes: TableRef[], ref: TableRef): TableRef | undefined {
 
 function resolve(ref: TableRef, ctx: Ctx, depth: number): ScopeEntry {
   const base =
-    ref.columns ??
-    findCte(ctx.ctes, ref)?.columns ??
-    findTable(ctx.db, ref.schema, ref.name, ref.quoted)?.columns ??
-    []
-  const columns = base.map((c, i) =>
-    ref.columnAliases[i] ? column(ref.columnAliases[i], c.data_type) : c,
-  )
+    ref.columns ?? findCte(ctx.ctes, ref)?.columns ?? findTable(ctx.db, ref.schema, ref.name, ref.quoted)?.columns ?? []
+  const columns = base.map((c, i) => (ref.columnAliases[i] ? column(ref.columnAliases[i], c.data_type) : c))
   return { ref, columns, depth }
 }
 
@@ -155,10 +140,7 @@ function selectListTokens(lv: Token[]): Token[] {
 
   // GROUP/ORDER only become clauses at BY, so stop at them explicitly
   const end = lv.findIndex(
-    (t, i) =>
-      i >= start &&
-      (clauseOf(lv, i) !== null ||
-        isWord(t, "GROUP", "ORDER", "WINDOW", "FOR")),
+    (t, i) => i >= start && (clauseOf(lv, i) !== null || isWord(t, "GROUP", "ORDER", "WINDOW", "FOR")),
   )
   return lv.slice(start, end === -1 ? undefined : end)
 }
@@ -173,26 +155,17 @@ function itemColumns(item: Token[], scope: ScopeEntry[]): ColumnInfo[] {
       .flatMap((e) => e.columns)
       .find((c) => sameIdentifier(c.name, name, false))?.data_type ?? ""
 
-  if (n === 1 && last.value === "*")
-    return entriesNamed(scope, null).flatMap((e) => e.columns)
+  if (n === 1 && last.value === "*") return entriesNamed(scope, null).flatMap((e) => e.columns)
   if (last.value === "*" && prev?.type === "dot" && isIdentifier(beforePrev)) {
     return entriesNamed(scope, beforePrev.value).flatMap((e) => e.columns)
   }
   if (isWord(prev, "AS") && isIdentifier(last)) return [column(last.value)]
-  if (n === 1 && isIdentifier(last))
-    return [column(last.value, typeOf(last.value, null))]
-  if (
-    n === 3 &&
-    prev?.type === "dot" &&
-    isIdentifier(beforePrev) &&
-    isIdentifier(last)
-  ) {
+  if (n === 1 && isIdentifier(last)) return [column(last.value, typeOf(last.value, null))]
+  if (n === 3 && prev?.type === "dot" && isIdentifier(beforePrev) && isIdentifier(last)) {
     return [column(last.value, typeOf(last.value, beforePrev.value))]
   }
-  if (isAliasToken(last) && prev && !["operator", "dot"].includes(prev.type))
-    return [column(last.value)]
-  if (isIdentifier(item[0]) && item[1]?.type === "open")
-    return [column(item[0].value.toLowerCase())]
+  if (isAliasToken(last) && prev && !["operator", "dot"].includes(prev.type)) return [column(last.value)]
+  if (isIdentifier(item[0]) && item[1]?.type === "open") return [column(item[0].value.toLowerCase())]
   return []
 }
 
@@ -200,9 +173,7 @@ function itemColumns(item: Token[], scope: ScopeEntry[]): ColumnInfo[] {
 function selectColumns(group: Group, ctx: Ctx): ColumnInfo[] {
   const lv = levelTokens(ctx.structure, group)
   const scope = groupRefs(group, ctx).map((r) => resolve(r, ctx, 0))
-  return splitOnCommas(selectListTokens(lv)).flatMap((item) =>
-    itemColumns(item, scope),
-  )
+  return splitOnCommas(selectListTokens(lv)).flatMap((item) => itemColumns(item, scope))
 }
 
 // ── Table references ───────────────────────────────────────────────────────
@@ -213,9 +184,7 @@ interface Parsed<T> {
 }
 
 function closeAfter(level: Level, openPos: number): number {
-  return level.tokens[openPos + 1]?.type === "close"
-    ? openPos + 2
-    : level.tokens.length
+  return level.tokens[openPos + 1]?.type === "close" ? openPos + 2 : level.tokens.length
 }
 
 function parseNameList(ctx: Ctx, openIndex: number): string[] {
@@ -228,18 +197,12 @@ function parseNameList(ctx: Ctx, openIndex: number): string[] {
 
 function parseAlias(level: Level, pos: number): Parsed<Token | null> {
   const lv = level.tokens
-  if (isWord(lv[pos], "AS") && isIdentifier(lv[pos + 1]))
-    return { value: lv[pos + 1], next: pos + 2 }
+  if (isWord(lv[pos], "AS") && isIdentifier(lv[pos + 1])) return { value: lv[pos + 1], next: pos + 2 }
   if (isAliasToken(lv[pos])) return { value: lv[pos], next: pos + 1 }
   return { value: null, next: pos }
 }
 
-function parseSource(
-  level: Level,
-  pos: number,
-  ctx: Ctx,
-  allowFunction: boolean,
-): Parsed<TableRef> | null {
+function parseSource(level: Level, pos: number, ctx: Ctx, allowFunction: boolean): Parsed<TableRef> | null {
   const lv = level.tokens
   const first = lv[pos]
 
@@ -274,12 +237,7 @@ function parseSource(
   return { value, next: p }
 }
 
-function parseRef(
-  level: Level,
-  pos: number,
-  ctx: Ctx,
-  allowFunction: boolean,
-): Parsed<TableRef> | null {
+function parseRef(level: Level, pos: number, ctx: Ctx, allowFunction: boolean): Parsed<TableRef> | null {
   let p = pos
   while (isWord(level.tokens[p], "ONLY", "LATERAL")) p++
 
@@ -287,11 +245,8 @@ function parseRef(
   if (!source) return null
 
   const alias = parseAlias(level, source.next)
-  const hasColumnAliases =
-    alias.value && level.tokens[alias.next]?.type === "open"
-  const columnAliases = hasColumnAliases
-    ? parseNameList(ctx, level.indexes[alias.next])
-    : []
+  const hasColumnAliases = alias.value && level.tokens[alias.next]?.type === "open"
+  const columnAliases = hasColumnAliases ? parseNameList(ctx, level.indexes[alias.next]) : []
   const next = hasColumnAliases ? closeAfter(level, alias.next) : alias.next
 
   const aliasName = alias.value?.value ?? null
@@ -336,9 +291,7 @@ function tableClause(lv: Token[], p: number): Clause | null {
   // `JOIN ... USING (cols)` lists columns
   if (clause === "using" && lv[p + 1]?.type === "open") return null
   if (!clause) return null
-  return [...TABLE_LIST_CLAUSES, ...SINGLE_TABLE_CLAUSES].includes(clause)
-    ? clause
-    : null
+  return [...TABLE_LIST_CLAUSES, ...SINGLE_TABLE_CLAUSES].includes(clause) ? clause : null
 }
 
 /** Tables referenced directly by a query group (not by its subqueries). */
@@ -354,15 +307,10 @@ function groupRefs(group: Group, ctx: Ctx): TableRef[] {
     }
     const into = clause === "into"
     // `INSERT INTO t (` opens a column list, not a set-returning function call
-    const parsed = parseCommaList(
-      level,
-      p + 1,
-      TABLE_LIST_CLAUSES.includes(clause),
-      (pos) => parseRef(level, pos, ctx, !into),
+    const parsed = parseCommaList(level, p + 1, TABLE_LIST_CLAUSES.includes(clause), (pos) =>
+      parseRef(level, pos, ctx, !into),
     )
-    refs.push(
-      ...parsed.value.map((r) => (into ? { ...r, insertTarget: true } : r)),
-    )
+    refs.push(...parsed.value.map((r) => (into ? { ...r, insertTarget: true } : r)))
     p = Math.max(parsed.next, p + 1)
   }
 
@@ -371,11 +319,7 @@ function groupRefs(group: Group, ctx: Ctx): TableRef[] {
 
 // ── CTEs ───────────────────────────────────────────────────────────────────
 
-function parseCte(
-  level: Level,
-  pos: number,
-  ctx: Ctx,
-): Parsed<TableRef> | null {
+function parseCte(level: Level, pos: number, ctx: Ctx): Parsed<TableRef> | null {
   const lv = level.tokens
   const name = lv[pos]
   if (!isIdentifier(name)) return null
@@ -418,21 +362,11 @@ function groupCtes(group: Group, ctx: Ctx): TableRef[] {
 // ── Scope ──────────────────────────────────────────────────────────────────
 
 /** Entries matching a qualifier: alias first, then bare table name. `null` returns all. */
-export function entriesNamed(
-  entries: ScopeEntry[],
-  qualifier: string | null,
-): ScopeEntry[] {
+export function entriesNamed(entries: ScopeEntry[], qualifier: string | null): ScopeEntry[] {
   if (qualifier === null) return entries
-  const byAlias = entries.filter(
-    (e) => e.ref.alias && sameIdentifier(e.ref.alias, qualifier, false),
-  )
+  const byAlias = entries.filter((e) => e.ref.alias && sameIdentifier(e.ref.alias, qualifier, false))
   if (byAlias.length) return byAlias
-  return entries.filter(
-    (e) =>
-      !e.ref.alias &&
-      e.ref.name &&
-      sameIdentifier(e.ref.name, qualifier, false),
-  )
+  return entries.filter((e) => !e.ref.alias && e.ref.name && sameIdentifier(e.ref.name, qualifier, false))
 }
 
 /**
@@ -457,26 +391,18 @@ function ancestorQueries(group: Group): Group[] {
 }
 
 /** Tables visible from a group, innermost query first. */
-export function scopeAt(
-  structure: Structure,
-  group: Group,
-  db: DatabaseSchema | null,
-): Scope {
+export function scopeAt(structure: Structure, group: Group, db: DatabaseSchema | null): Scope {
   const queries = ancestorQueries(group)
   const ctes = [...queries]
     .reverse()
-    .reduce<
-      TableRef[]
-    >((acc, q) => [...acc, ...groupCtes(q, { structure, db, ctes: acc })], [])
+    .reduce<TableRef[]>((acc, q) => [...acc, ...groupCtes(q, { structure, db, ctes: acc })], [])
   const ctx: Ctx = { structure, db, ctes }
 
   const entries: ScopeEntry[] = []
   for (const [depth, query] of queries.entries()) {
     // A LATERAL subquery sees the tables next to it, but not itself
     const inner = queries[depth - 1]
-    const refs = groupRefs(query, ctx).filter(
-      (r) => inner === undefined || r.groupId !== inner.id,
-    )
+    const refs = groupRefs(query, ctx).filter((r) => inner === undefined || r.groupId !== inner.id)
     entries.push(...refs.map((r) => resolve(r, ctx, depth)))
     if (!isCorrelated(query, structure)) break
   }

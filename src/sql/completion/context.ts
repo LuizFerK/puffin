@@ -8,23 +8,8 @@ import {
   SUBQUERY_KEYWORDS,
   VALUE_KEYWORDS,
 } from "./keywords"
-import {
-  entriesNamed,
-  findTable,
-  sameIdentifier,
-  scopeAt,
-  tableRef,
-  type Scope,
-  type ScopeEntry,
-} from "./scope"
-import {
-  buildStructure,
-  groupAt,
-  levelTokens,
-  statementAt,
-  type Group,
-  type Structure,
-} from "./statement"
+import { entriesNamed, findTable, sameIdentifier, scopeAt, tableRef, type Scope, type ScopeEntry } from "./scope"
+import { buildStructure, groupAt, levelTokens, statementAt, type Group, type Structure } from "./statement"
 import { isIdentifier, isWord, tokenize, type Token } from "./tokenizer"
 
 export type Suggestion =
@@ -55,14 +40,7 @@ type Slot = "expecting" | "afterOperator" | "afterItem" | "naming"
 
 const EMPTY_SCOPE: Scope = { entries: [], ctes: [] }
 
-const TABLE_CLAUSES: Clause[] = [
-  "from",
-  "join",
-  "update",
-  "into",
-  "using",
-  "tableName",
-]
+const TABLE_CLAUSES: Clause[] = ["from", "join", "update", "into", "using", "tableName"]
 const EXPRESSION_CLAUSES: Clause[] = [
   "select",
   "where",
@@ -123,14 +101,7 @@ const FOLLOW_UPS: Record<string, readonly string[]> = {
   EXPLAIN: ["ANALYZE", ...STATEMENT_KEYWORDS],
 }
 
-const AFTER_TABLE = [
-  ...JOIN_KEYWORDS,
-  "WHERE",
-  "GROUP BY",
-  "ORDER BY",
-  "LIMIT",
-  "UNION",
-]
+const AFTER_TABLE = [...JOIN_KEYWORDS, "WHERE", "GROUP BY", "ORDER BY", "LIMIT", "UNION"]
 
 const AFTER_ITEM: Partial<Record<Clause, readonly string[]>> = {
   select: ["FROM", "AS"],
@@ -220,11 +191,7 @@ function isStarItem(prev: Token, beforePrev: Token | undefined): boolean {
   )
 }
 
-function slotOf(
-  prev: Token | undefined,
-  beforePrev: Token | undefined,
-  clauseKeyword: boolean,
-): Slot | null {
+function slotOf(prev: Token | undefined, beforePrev: Token | undefined, clauseKeyword: boolean): Slot | null {
   if (!prev || prev.type === "comma" || prev.type === "open") return "expecting"
   if (prev.type === "operator") {
     if (prev.value === "::") return null
@@ -238,13 +205,9 @@ function slotOf(
 
 // ── Suggestion builders ────────────────────────────────────────────────────
 
-const keywords = (list: readonly string[]): Suggestion[] =>
-  list.length ? [{ type: "keyword", keywords: list }] : []
+const keywords = (list: readonly string[]): Suggestion[] => (list.length ? [{ type: "keyword", keywords: list }] : [])
 
-function expression(
-  scope: Scope,
-  extraKeywords: readonly string[] = [],
-): Suggestion[] {
+function expression(scope: Scope, extraKeywords: readonly string[] = []): Suggestion[] {
   return [
     { type: "column", entries: scope.entries },
     { type: "alias", entries: scope.entries },
@@ -265,35 +228,22 @@ function targetOf(scope: Scope): ScopeEntry[] {
   return scope.entries.filter((e) => e.depth === outermost).slice(0, 1)
 }
 
-function forClause(
-  clause: Clause,
-  slot: Slot,
-  scope: Scope,
-  prev: Token | undefined,
-): Suggestion[] {
+function forClause(clause: Clause, slot: Slot, scope: Scope, prev: Token | undefined): Suggestion[] {
   if (slot === "naming") return []
   if (slot === "afterItem") return keywords(AFTER_ITEM[clause] ?? [])
 
-  if (TABLE_CLAUSES.includes(clause))
-    return slot === "expecting" ? [{ type: "table" }] : []
+  if (TABLE_CLAUSES.includes(clause)) return slot === "expecting" ? [{ type: "table" }] : []
 
   if (clause === "set") {
-    const assigning =
-      slot === "expecting" && (isWord(prev, "SET") || prev?.type === "comma")
-    return assigning
-      ? [{ type: "column", entries: targetOf(scope) }]
-      : expression(scope)
+    const assigning = slot === "expecting" && (isWord(prev, "SET") || prev?.type === "comma")
+    return assigning ? [{ type: "column", entries: targetOf(scope) }] : expression(scope)
   }
-  if (clause === "values")
-    return [{ type: "function" }, ...keywords(VALUE_KEYWORDS)]
+  if (clause === "values") return [{ type: "function" }, ...keywords(VALUE_KEYWORDS)]
   if (clause === "setOp") return keywords(SUBQUERY_KEYWORDS)
   if (clause === "doUpdate") return keywords(["SET"])
   if (EXPRESSION_CLAUSES.includes(clause)) {
     const visible = clause === "returning" ? scope : withoutInsertTarget(scope)
-    return expression(
-      visible,
-      clause === "select" && isWord(prev, "SELECT") ? ["DISTINCT"] : [],
-    )
+    return expression(visible, clause === "select" && isWord(prev, "SELECT") ? ["DISTINCT"] : [])
   }
   return []
 }
@@ -308,16 +258,11 @@ function forParens(cursor: Cursor, slot: Slot, scope: Scope): Suggestion[] {
   const outer = clauseAt(parentLevel, pos)?.clause
   const expecting = slot === "expecting"
 
-  if (
-    isWord(before, "CONFLICT") ||
-    (outer === "into" && isIdentifier(before))
-  ) {
+  if (isWord(before, "CONFLICT") || (outer === "into" && isIdentifier(before))) {
     return expecting ? [{ type: "column", entries: targetOf(scope) }] : []
   }
-  if (isWord(before, "USING"))
-    return expecting ? [{ type: "column", entries: scope.entries }] : []
-  if (isWord(before, "OVER"))
-    return expecting ? expression(scope, ["PARTITION BY", "ORDER BY"]) : []
+  if (isWord(before, "USING")) return expecting ? [{ type: "column", entries: scope.entries }] : []
+  if (isWord(before, "OVER")) return expecting ? expression(scope, ["PARTITION BY", "ORDER BY"]) : []
   if (outer && ["from", "join", "with", "setOp"].includes(outer)) {
     return expecting ? keywords(SUBQUERY_KEYWORDS) : []
   }
@@ -325,28 +270,18 @@ function forParens(cursor: Cursor, slot: Slot, scope: Scope): Suggestion[] {
   if (!outer || slot === "naming") return []
   if (slot === "afterItem") return keywords(PREDICATE_KEYWORDS)
 
-  const subquery =
-    isWord(before, "IN", "EXISTS", "ANY", "SOME", "ALL") ||
-    before?.type === "operator"
+  const subquery = isWord(before, "IN", "EXISTS", "ANY", "SOME", "ALL") || before?.type === "operator"
   return expression(scope, subquery && expecting ? SUBQUERY_KEYWORDS : [])
 }
 
 /** A table that isn't referenced by the query yet, e.g. `users.` typed before the FROM. */
-function tableEntry(
-  db: DatabaseSchema | null,
-  schema: string | null,
-  name: string,
-): ScopeEntry[] {
+function tableEntry(db: DatabaseSchema | null, schema: string | null, name: string): ScopeEntry[] {
   const table = findTable(db, schema, name)
   if (!table) return []
   return [{ ref: tableRef({ schema, name }), columns: table.columns, depth: 0 }]
 }
 
-function forDot(
-  cursor: Cursor,
-  scope: Scope,
-  db: DatabaseSchema | null,
-): Suggestion[] {
+function forDot(cursor: Cursor, scope: Scope, db: DatabaseSchema | null): Suggestion[] {
   const { level: lv, levelPos } = cursor
   const parts: string[] = []
   for (let p = levelPos - 2; isIdentifier(lv[p]); p -= 2) {
@@ -360,9 +295,7 @@ function forDot(
   const inScope = schema === null ? entriesNamed(scope.entries, qualifier) : []
   const entries = inScope.length ? inScope : tableEntry(db, schema, qualifier)
 
-  const isSchema =
-    schema === null &&
-    !!db?.tables.some((t) => sameIdentifier(t.schema, qualifier, false))
+  const isSchema = schema === null && !!db?.tables.some((t) => sameIdentifier(t.schema, qualifier, false))
   return [
     ...(entries.length ? [{ type: "column" as const, entries }] : []),
     ...(isSchema ? [{ type: "schemaTable" as const, schema: qualifier }] : []),
@@ -380,8 +313,7 @@ function suggestionsAt(
   const prev = level[levelPos - 1]
   const beforePrev = level[levelPos - 2]
 
-  if (prev?.type === "dot")
-    return { suggestions: forDot(cursor, scope, db), slot: "expecting" }
+  if (prev?.type === "dot") return { suggestions: forDot(cursor, scope, db), slot: "expecting" }
   if (prev?.type === "word" && FOLLOW_UPS[prev.upper]) {
     return { suggestions: keywords(FOLLOW_UPS[prev.upper]), slot: "afterItem" }
   }
@@ -390,17 +322,12 @@ function suggestionsAt(
   const slot = slotOf(prev, beforePrev, match?.position === levelPos - 1)
   if (!slot) return { suggestions: [], slot }
 
-  if (match)
-    return { suggestions: forClause(match.clause, slot, scope, prev), slot }
+  if (match) return { suggestions: forClause(match.clause, slot, scope, prev), slot }
   if (group.parent) return { suggestions: forParens(cursor, slot, scope), slot }
   return { suggestions: prev ? [] : keywords(STATEMENT_KEYWORDS), slot }
 }
 
-export function analyze(
-  sql: string,
-  offset: number,
-  db: DatabaseSchema | null,
-): CompletionContext {
+export function analyze(sql: string, offset: number, db: DatabaseSchema | null): CompletionContext {
   const none = {
     suggestions: [],
     scope: EMPTY_SCOPE,
@@ -415,9 +342,7 @@ export function analyze(
   const cursor = locate(sql, offset, tokens)
   const scope = scopeAt(cursor.structure, cursor.group, db)
   const { suggestions, slot } = suggestionsAt(cursor, scope, db)
-  const hasNames = suggestions.some(
-    (s) => s.type !== "keyword" && s.type !== "function",
-  )
+  const hasNames = suggestions.some((s) => s.type !== "keyword" && s.type !== "function")
 
   return {
     suggestions,

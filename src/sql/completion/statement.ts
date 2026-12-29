@@ -35,12 +35,7 @@ const BLANK_LINE = /\n[ \t\r]*(?=\n)/g
  * Offset where a blank line splits the gap between two tokens, or null.
  * The line the cursor is on never counts as blank: it's where the user is typing.
  */
-function blankLineBoundary(
-  sql: string,
-  from: number,
-  to: number,
-  cursor: number,
-): number | null {
+function blankLineBoundary(sql: string, from: number, to: number, cursor: number): number | null {
   const gap = sql.slice(from, to)
   for (const match of gap.matchAll(BLANK_LINE)) {
     const lineStart = from + match.index + 1
@@ -56,11 +51,7 @@ function blankLineBoundary(
  * Boundaries are inclusive on both sides: a cursor right before `;` belongs to the
  * statement it ends, a cursor right after it to the next one.
  */
-export function splitStatements(
-  sql: string,
-  cursor = -1,
-  tokens = tokenize(sql),
-): Statement[] {
+export function splitStatements(sql: string, cursor = -1, tokens = tokenize(sql)): Statement[] {
   const statements: Statement[] = []
   let current: Statement = { start: 0, end: sql.length, tokens: [] }
   let prevEnd = 0
@@ -86,16 +77,9 @@ export function splitStatements(
   return statements
 }
 
-export function statementAt(
-  sql: string,
-  offset: number,
-  tokens = tokenize(sql),
-): Statement {
+export function statementAt(sql: string, offset: number, tokens = tokenize(sql)): Statement {
   const statements = splitStatements(sql, offset, tokens)
-  return (
-    statements.find((s) => offset >= s.start && offset <= s.end) ??
-    statements[statements.length - 1]
-  )
+  return statements.find((s) => offset >= s.start && offset <= s.end) ?? statements[statements.length - 1]
 }
 
 const QUERY_STARTERS = ["SELECT", "WITH", "VALUES", "TABLE"]
@@ -137,16 +121,13 @@ export function buildStructure(tokens: Token[]): Structure {
   return { tokens, groups }
 }
 
-export const levelTokens = (structure: Structure, group: Group): Token[] =>
-  group.level.map((i) => structure.tokens[i])
+export const levelTokens = (structure: Structure, group: Group): Token[] => group.level.map((i) => structure.tokens[i])
 
 /** Innermost group whose parentheses enclose `offset`. */
 export function groupAt(structure: Structure, offset: number): Group {
   const { tokens, groups } = structure
   const encloses = (g: Group) =>
-    g.open === -1 ||
-    (tokens[g.open].end <= offset &&
-      (g.close === null || offset <= tokens[g.close].start))
+    g.open === -1 || (tokens[g.open].end <= offset && (g.close === null || offset <= tokens[g.close].start))
 
   // Groups are created in opening order, so the innermost match comes last
   const enclosing = groups.filter(encloses)
@@ -159,9 +140,6 @@ export function queryGroupOf(group: Group): Group {
 }
 
 /** The group a given opening paren token starts. */
-export function groupOpenedBy(
-  structure: Structure,
-  openIndex: number,
-): Group | undefined {
+export function groupOpenedBy(structure: Structure, openIndex: number): Group | undefined {
   return structure.groups.find((g) => g.open === openIndex)
 }

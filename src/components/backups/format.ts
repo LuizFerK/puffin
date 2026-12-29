@@ -4,7 +4,8 @@ const time = (date: Date) => date.toLocaleTimeString("en-US", { hour: "2-digit",
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 
-const daysBetween = (from: number, to: number) => Math.round((startOfDay(new Date(to)) - startOfDay(new Date(from))) / DAY_MS)
+const daysBetween = (from: number, to: number) =>
+  Math.round((startOfDay(new Date(to)) - startOfDay(new Date(from))) / DAY_MS)
 
 // "Dec 28, 2026 · 09:00"
 export function formatBackupDate(timestamp: number): string {

@@ -13,7 +13,12 @@ import type { Connection, HistoryQuery } from "../../src/types"
 
 const now = new Date(2026, 11, 28, 14, 6).getTime()
 const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime()
-const entry = (id: number, timestamp: number): HistoryQuery => ({ id, timestamp, code: "SELECT 1", connectionName: "Local" })
+const entry = (id: number, timestamp: number): HistoryQuery => ({
+  id,
+  timestamp,
+  code: "SELECT 1",
+  connectionName: "Local",
+})
 
 describe("dayLabel", () => {
   it("names today and yesterday by calendar day, not by elapsed hours", () => {
@@ -25,7 +30,10 @@ describe("dayLabel", () => {
 
 describe("groupByDay", () => {
   it("keeps the order and starts a group whenever the day changes", () => {
-    const groups = groupByDay([entry(1, at(28, 13)), entry(2, at(28, 9)), entry(3, at(27, 18)), entry(4, at(20, 8))], now)
+    const groups = groupByDay(
+      [entry(1, at(28, 13)), entry(2, at(28, 9)), entry(3, at(27, 18)), entry(4, at(20, 8))],
+      now,
+    )
     expect(groups.map((g) => [g.label, g.queries.map((q) => q.id)])).toEqual([
       ["Today", [1, 2]],
       ["Yesterday", [3]],
@@ -46,8 +54,16 @@ describe("leadingKeyword", () => {
   })
 })
 
-const conn = (id: string, name: string, group?: string): Connection =>
-  ({ id, name, group, host: "localhost", port: 5432, database: "postgres", username: "postgres", ssl: false })
+const conn = (id: string, name: string, group?: string): Connection => ({
+  id,
+  name,
+  group,
+  host: "localhost",
+  port: 5432,
+  database: "postgres",
+  username: "postgres",
+  ssl: false,
+})
 const prod = conn("1", "Production", "Capybara")
 const otherProd = conn("2", "Production", "Hamster")
 const local = conn("3", "Local")

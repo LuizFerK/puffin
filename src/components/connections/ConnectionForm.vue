@@ -99,7 +99,11 @@ defineEmits<{
         py="[10px]"
         rounded="[7px]"
         text="[11.5px]"
-        :class="status.kind === 'ok' ? 'bg-pf-accent-bright/8 text-pf-accent-soft' : 'bg-[rgba(248,113,113,0.08)] text-[#FCA5A5]'"
+        :class="
+          status.kind === 'ok'
+            ? 'bg-pf-accent-bright/8 text-pf-accent-soft'
+            : 'bg-[rgba(248,113,113,0.08)] text-[#FCA5A5]'
+        "
       >
         <span
           :class="status.kind === 'ok' ? 'i-lucide-check' : 'i-lucide-circle-alert'"
@@ -148,7 +152,9 @@ defineEmits<{
           text="[12.5px]"
           font-medium
           cursor-pointer
-        >Save</button>
+        >
+          Save
+        </button>
       </div>
     </form>
   </aside>

@@ -57,10 +57,13 @@ const emit = defineEmits<{
 const editorContainer = ref<HTMLElement | null>(null)
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
 
-const models = new Map<string, {
-  model: monaco.editor.ITextModel
-  viewState: monaco.editor.ICodeEditorViewState | null
-}>()
+const models = new Map<
+  string,
+  {
+    model: monaco.editor.ITextModel
+    viewState: monaco.editor.ICodeEditorViewState | null
+  }
+>()
 let currentId: string | null = null
 let syncing = false
 
@@ -100,15 +103,18 @@ function syncModel() {
 
 // A glyph on the first line of every statement of each tab's last run, kept on the tab's model while it runs in the
 // background. Keyed by run id, so a glyph stays on its statement as the text around it changes.
-const runMarkers = new Map<string, {
-  firstRunId: number
-  decorations: Map<number, string>
-  statuses: Map<number, QueryRun["status"]>
-  // When each run's glyph last changed status
-  changedAt: Map<number, number>
-  // When the run started, which its glyphs slide in from
-  startedAt: number
-}>()
+const runMarkers = new Map<
+  string,
+  {
+    firstRunId: number
+    decorations: Map<number, string>
+    statuses: Map<number, QueryRun["status"]>
+    // When each run's glyph last changed status
+    changedAt: Map<number, number>
+    // When the run started, which its glyphs slide in from
+    startedAt: number
+  }
+>()
 
 // Monaco reuses the margin's nodes by position and only swaps their classes, so an entrance animation kept on
 // the status class would replay on every scroll. A new run's glyphs animate only while marked entering, and
@@ -138,20 +144,24 @@ function showRuns() {
   const marker = runMarkers.get(currentId)
   const sameRun = runs.length > 0 && marker?.firstRunId === runs[0].id
   const now = Date.now()
-  const changedAt = new Map(runs.map((run) => [
-    run.id, sameRun && marker!.statuses.get(run.id) === run.status ? marker!.changedAt.get(run.id)! : now,
-  ]))
+  const changedAt = new Map(
+    runs.map((run) => [
+      run.id,
+      sameRun && marker!.statuses.get(run.id) === run.status ? marker!.changedAt.get(run.id)! : now,
+    ]),
+  )
   const isFresh = (run: QueryRun) => FINAL_STATUSES.has(run.status) && now - changedAt.get(run.id)! < FRESH_MS
   const startedAt = sameRun ? marker!.startedAt : now
   // Each glyph waits for the ones above it, up to MAX_STAGGER steps
   const stagger = (index: number) => Math.min(index, MAX_STAGGER)
   const enterMs = SLIDE_MS + STAGGER_MS * stagger(runs.length - 1)
   const entering = now - startedAt < enterMs
-  const animationClasses = (run: QueryRun, index: number) => [
-    entering ? " query-run--enter" : "",
-    entering && stagger(index) ? ` query-run--stagger-${stagger(index)}` : "",
-    isFresh(run) ? " query-run--fresh" : "",
-  ].join("")
+  const animationClasses = (run: QueryRun, index: number) =>
+    [
+      entering ? " query-run--enter" : "",
+      entering && stagger(index) ? ` query-run--stagger-${stagger(index)}` : "",
+      isFresh(run) ? " query-run--fresh" : "",
+    ].join("")
   let positions: (monaco.IPosition | null)[]
   if (sameRun) {
     positions = runs.map((run) => {
@@ -171,21 +181,27 @@ function showRuns() {
     const position = positions[index]
     return position ? [{ run, index, position }] : []
   })
-  const ids = model.deltaDecorations([...(marker?.decorations.values() ?? [])], shown.map(({ run, index, position }) => {
-    const glyph = RUN_GLYPHS[run.status]
-    return {
-      range: monaco.Range.fromPositions(position),
-      options: {
-        glyphMarginClassName: `query-run ${glyph.className}${animationClasses(run, index)}`,
-        glyphMarginHoverMessage: { value: run.error ? `${glyph.hover}: ${run.error}` : glyph.hover },
-        stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-      },
-    }
-  }))
+  const ids = model.deltaDecorations(
+    [...(marker?.decorations.values() ?? [])],
+    shown.map(({ run, index, position }) => {
+      const glyph = RUN_GLYPHS[run.status]
+      return {
+        range: monaco.Range.fromPositions(position),
+        options: {
+          glyphMarginClassName: `query-run ${glyph.className}${animationClasses(run, index)}`,
+          glyphMarginHoverMessage: { value: run.error ? `${glyph.hover}: ${run.error}` : glyph.hover },
+          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        },
+      }
+    }),
+  )
   if (runs.length) {
     runMarkers.set(currentId, {
-      firstRunId: runs[0].id, decorations: new Map(shown.map(({ run }, i) => [run.id, ids[i]])),
-      statuses: new Map(runs.map((run) => [run.id, run.status])), changedAt, startedAt,
+      firstRunId: runs[0].id,
+      decorations: new Map(shown.map(({ run }, i) => [run.id, ids[i]])),
+      statuses: new Map(runs.map((run) => [run.id, run.status])),
+      changedAt,
+      startedAt,
     })
   } else {
     runMarkers.delete(currentId)
@@ -414,73 +430,164 @@ onBeforeUnmount(() => {
   mask: var(--un-icon) no-repeat center / 100% 100%;
   background-color: currentColor;
 }
-.cgmr.query-run--pending { color: rgb(var(--pf-muted)); }
-.cgmr.query-run--running { color: #60a5fa; }
-.cgmr.query-run--succeeded { color: rgb(var(--pf-accent-bright)); }
-.cgmr.query-run--failed { color: #f87171; }
-.cgmr.query-run--cancelled { color: #fbbf24; }
-.cgmr.query-run--skipped { color: #eab308; }
+.cgmr.query-run--pending {
+  color: rgb(var(--pf-muted));
+}
+.cgmr.query-run--running {
+  color: #60a5fa;
+}
+.cgmr.query-run--succeeded {
+  color: rgb(var(--pf-accent-bright));
+}
+.cgmr.query-run--failed {
+  color: #f87171;
+}
+.cgmr.query-run--cancelled {
+  color: #fbbf24;
+}
+.cgmr.query-run--skipped {
+  color: #eab308;
+}
 
 /* Running: spins and glows; the glow sits on the cell, since a filter on the masked icon is masked away */
-.cgmr.query-run--running::before { animation: query-run-spin 1s linear infinite; }
-.cgmr.query-run--running { animation: query-run-glow 1.2s ease-in-out infinite; }
+.cgmr.query-run--running::before {
+  animation: query-run-spin 1s linear infinite;
+}
+.cgmr.query-run--running {
+  animation: query-run-glow 1.2s ease-in-out infinite;
+}
 
 /* A new run's glyphs slide in from the left; on the cell, since the icon itself spins or pops */
-.cgmr.query-run--enter { animation: query-run-slide 200ms ease-out backwards; }
+.cgmr.query-run--enter {
+  animation: query-run-slide 200ms ease-out backwards;
+}
 .cgmr.query-run--enter.query-run--running {
-  animation: query-run-slide 200ms ease-out backwards, query-run-glow 1.2s ease-in-out infinite;
+  animation:
+    query-run-slide 200ms ease-out backwards,
+    query-run-glow 1.2s ease-in-out infinite;
 }
 /* One step (STAGGER_MS) per statement above, hidden until its turn */
-.cgmr.query-run--enter.query-run--stagger-1 { animation-delay: 40ms; }
-.cgmr.query-run--enter.query-run--stagger-2 { animation-delay: 80ms; }
-.cgmr.query-run--enter.query-run--stagger-3 { animation-delay: 120ms; }
-.cgmr.query-run--enter.query-run--stagger-4 { animation-delay: 160ms; }
-.cgmr.query-run--enter.query-run--stagger-5 { animation-delay: 200ms; }
-.cgmr.query-run--enter.query-run--stagger-6 { animation-delay: 240ms; }
-.cgmr.query-run--enter.query-run--stagger-7 { animation-delay: 280ms; }
-.cgmr.query-run--enter.query-run--stagger-8 { animation-delay: 320ms; }
+.cgmr.query-run--enter.query-run--stagger-1 {
+  animation-delay: 40ms;
+}
+.cgmr.query-run--enter.query-run--stagger-2 {
+  animation-delay: 80ms;
+}
+.cgmr.query-run--enter.query-run--stagger-3 {
+  animation-delay: 120ms;
+}
+.cgmr.query-run--enter.query-run--stagger-4 {
+  animation-delay: 160ms;
+}
+.cgmr.query-run--enter.query-run--stagger-5 {
+  animation-delay: 200ms;
+}
+.cgmr.query-run--enter.query-run--stagger-6 {
+  animation-delay: 240ms;
+}
+.cgmr.query-run--enter.query-run--stagger-7 {
+  animation-delay: 280ms;
+}
+.cgmr.query-run--enter.query-run--stagger-8 {
+  animation-delay: 320ms;
+}
 
 /* A status that ends the run makes an entrance */
-.cgmr.query-run--fresh.query-run--succeeded::before { animation: query-run-pop 450ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-.cgmr.query-run--fresh.query-run--failed::before { animation: query-run-shake 450ms ease-in-out; }
-.cgmr.query-run--fresh.query-run--cancelled::before { animation: query-run-twist 450ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-.cgmr.query-run--fresh.query-run--skipped::before { animation: query-run-fade 320ms ease-out; }
+.cgmr.query-run--fresh.query-run--succeeded::before {
+  animation: query-run-pop 450ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.cgmr.query-run--fresh.query-run--failed::before {
+  animation: query-run-shake 450ms ease-in-out;
+}
+.cgmr.query-run--fresh.query-run--cancelled::before {
+  animation: query-run-twist 450ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.cgmr.query-run--fresh.query-run--skipped::before {
+  animation: query-run-fade 320ms ease-out;
+}
 
 @keyframes query-run-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 @keyframes query-run-slide {
-  from { transform: translateX(-8px); opacity: 0; }
-  to { transform: none; opacity: 1; }
+  from {
+    transform: translateX(-8px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 @keyframes query-run-glow {
-  0%, 100% { filter: drop-shadow(0 0 0 transparent); }
-  50% { filter: drop-shadow(0 0 3px currentColor); }
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 transparent);
+  }
+  50% {
+    filter: drop-shadow(0 0 3px currentColor);
+  }
 }
 @keyframes query-run-pop {
-  from { transform: scale(0.3) rotate(-30deg); opacity: 0; }
-  to { transform: none; opacity: 1; }
+  from {
+    transform: scale(0.3) rotate(-30deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 @keyframes query-run-shake {
-  0% { transform: scale(0.6); opacity: 0; }
-  30% { transform: scale(1.1) translateX(-2px); opacity: 1; }
-  50% { transform: translateX(2px); }
-  70% { transform: translateX(-1.5px); }
-  85% { transform: translateX(1px); }
-  100% { transform: none; }
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  30% {
+    transform: scale(1.1) translateX(-2px);
+    opacity: 1;
+  }
+  50% {
+    transform: translateX(2px);
+  }
+  70% {
+    transform: translateX(-1.5px);
+  }
+  85% {
+    transform: translateX(1px);
+  }
+  100% {
+    transform: none;
+  }
 }
 @keyframes query-run-twist {
-  from { transform: rotate(-120deg) scale(0.5); opacity: 0; }
-  to { transform: none; opacity: 1; }
+  from {
+    transform: rotate(-120deg) scale(0.5);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 @keyframes query-run-fade {
-  from { transform: scale(0.7); opacity: 0; }
-  to { transform: none; opacity: 1; }
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cgmr.query-run,
-  .cgmr.query-run::before { animation: none !important; }
+  .cgmr.query-run::before {
+    animation: none !important;
+  }
 }
 
 /* Left gutter bar indicator */

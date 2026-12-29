@@ -41,7 +41,9 @@ function onScroll() {
   const root = content.value
   if (!root) return
   const top = root.getBoundingClientRect().top + 48
-  const passed = SECTIONS.filter(({ id }) => (root.querySelector(`#${id}`)?.getBoundingClientRect().top ?? Infinity) <= top)
+  const passed = SECTIONS.filter(
+    ({ id }) => (root.querySelector(`#${id}`)?.getBoundingClientRect().top ?? Infinity) <= top,
+  )
   current.value = passed[passed.length - 1]?.id ?? SECTIONS[0].id
 }
 
@@ -72,7 +74,11 @@ const isAllDefault = computed(
           whitespace-nowrap
           no-underline
           transition-colors
-          :class="current === section.id ? 'bg-pf-hover text-pf-title' : 'text-pf-soft hover:text-pf-title hover:bg-pf-hover/60'"
+          :class="
+            current === section.id
+              ? 'bg-pf-hover text-pf-title'
+              : 'text-pf-soft hover:text-pf-title hover:bg-pf-hover/60'
+          "
           :aria-current="current === section.id ? 'true' : undefined"
           @click.prevent="jumpTo(section.id)"
         >

@@ -17,9 +17,7 @@ const { colorOf } = useConnectionStore()
 
 <template>
   <div flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1>
-    <p v-if="connections.length === 0" text-xs text-gray-600 py-2>
-      No connections configured yet.
-    </p>
+    <p v-if="connections.length === 0" text-xs text-gray-600 py-2>No connections configured yet.</p>
     <SelectableCard
       v-for="conn in connections"
       :key="conn.id"
@@ -41,9 +39,7 @@ const { colorOf } = useConnectionStore()
       </div>
       <div flex flex-col gap-0.5 min-w-0 flex-1>
         <span text-sm text-gray-200 truncate>{{ connectionLabel(conn) }}</span>
-        <span text-xs text-gray-500 font-mono truncate>
-          {{ conn.host }}:{{ conn.port }}/{{ conn.database }}
-        </span>
+        <span text-xs text-gray-500 font-mono truncate> {{ conn.host }}:{{ conn.port }}/{{ conn.database }} </span>
       </div>
       <span
         v-if="conn.id === sourceId"

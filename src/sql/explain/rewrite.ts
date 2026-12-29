@@ -144,7 +144,19 @@ export interface ExplainRun {
 
 // What EXPLAIN accepts: SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, EXECUTE,
 // DECLARE, CREATE TABLE AS and CREATE MATERIALIZED VIEW, besides WITH and TABLE
-const EXPLAINABLE = ["SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE", "DECLARE", "CREATE"]
+const EXPLAINABLE = [
+  "SELECT",
+  "WITH",
+  "VALUES",
+  "TABLE",
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+  "MERGE",
+  "EXECUTE",
+  "DECLARE",
+  "CREATE",
+]
 
 /**
  * The EXPLAIN for the Explain and Analyze actions: wraps `sql`, or adds to it

@@ -20,7 +20,9 @@ const props = defineProps<{
 // The side panel wraps under the tree when both don't fit (520px + 300px, as their flex bases say)
 const body = ref<HTMLElement | null>(null)
 const stacked = ref(false)
-const observer = new ResizeObserver(([entry]) => { stacked.value = entry.contentRect.width < 820 })
+const observer = new ResizeObserver(([entry]) => {
+  stacked.value = entry.contentRect.width < 820
+})
 watch(body, (element, previous) => {
   if (previous) observer.unobserve(previous)
   if (element) observer.observe(element)
@@ -39,14 +41,17 @@ function reset() {
   collapsed.value = new Set()
   selectedId.value = null
 }
-watch(() => props.queries, () => {
-  queryIndex.value = 0
-  reset()
-})
+watch(
+  () => props.queries,
+  () => {
+    queryIndex.value = 0
+    reset()
+  },
+)
 watch(queryIndex, reset)
 
-const selected = computed<PlanNode>(() =>
-  query.value.nodes.find((node) => node.id === selectedId.value) ?? defaultNode(query.value),
+const selected = computed<PlanNode>(
+  () => query.value.nodes.find((node) => node.id === selectedId.value) ?? defaultNode(query.value),
 )
 
 function toggle(node: PlanNode) {
@@ -117,12 +122,40 @@ const segmentClass = (active: boolean) =>
 
 <template>
   <div flex-1 flex flex-col min-h-0 bg-pf-surface text="pf-text [12.5px]">
-    <div v-if="queries.length > 1 || !query.analyzed || !query.timed" h-10 shrink-0 flex items-center gap-2.5 px-4 border-b border-pf-line>
-      <div v-if="queries.length > 1" flex h-6.5 p-0.5 border border-pf-edge rounded-md text="[11.5px]" role="tablist" aria-label="Plans">
+    <div
+      v-if="queries.length > 1 || !query.analyzed || !query.timed"
+      h-10
+      shrink-0
+      flex
+      items-center
+      gap-2.5
+      px-4
+      border-b
+      border-pf-line
+    >
+      <div
+        v-if="queries.length > 1"
+        flex
+        h-6.5
+        p-0.5
+        border
+        border-pf-edge
+        rounded-md
+        text="[11.5px]"
+        role="tablist"
+        aria-label="Plans"
+      >
         <button
-          v-for="(_, index) in queries" :key="index"
-          type="button" role="tab" :aria-selected="index === queryIndex"
-          px-2.5 rounded border-none cursor-pointer :class="segmentClass(index === queryIndex)"
+          v-for="(_, index) in queries"
+          :key="index"
+          type="button"
+          role="tab"
+          :aria-selected="index === queryIndex"
+          px-2.5
+          rounded
+          border-none
+          cursor-pointer
+          :class="segmentClass(index === queryIndex)"
           @click="queryIndex = index"
         >
           Query {{ index + 1 }}
@@ -131,22 +164,39 @@ const segmentClass = (active: boolean) =>
 
       <span
         v-if="!query.analyzed"
-        flex items-center gap-1.5 h-5.5 px-1.5 rounded text="[10.5px] [#FCD34D]" class="bg-amber-400/12"
+        flex
+        items-center
+        gap-1.5
+        h-5.5
+        px-1.5
+        rounded
+        text="[10.5px] [#FCD34D]"
+        class="bg-amber-400/12"
         title="Without ANALYZE the plan only has the planner's estimates. ANALYZE runs the statement to measure it."
       >
-        <div i-lucide-info text-xs></div>Estimates only
+        <div i-lucide-info text-xs></div>
+        Estimates only
       </span>
       <span
         v-else-if="!query.timed"
-        flex items-center gap-1.5 h-5.5 px-1.5 rounded bg-pf-line text="[10.5px] pf-soft"
+        flex
+        items-center
+        gap-1.5
+        h-5.5
+        px-1.5
+        rounded
+        bg-pf-line
+        text="[10.5px] pf-soft"
         title="ANALYZE ran with TIMING OFF: rows and loops were counted, time was not"
       >
-        <div i-lucide-timer-off text-xs></div>Timing off
+        <div i-lucide-timer-off text-xs></div>
+        Timing off
       </span>
-
     </div>
 
-    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text="[11.5px] pf-text" leading="[1.6]" font-mono>{{ json }}</pre>
+    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text="[11.5px] pf-text" leading="[1.6]" font-mono>{{
+      json
+    }}</pre>
 
     <template v-else>
       <PlanStats :cells="stats" />
@@ -154,19 +204,35 @@ const segmentClass = (active: boolean) =>
       <div ref="body" flex-1 min-h-0 overflow-auto flex flex-wrap>
         <div min-w-0 :style="{ flex: '999 1 520px' }">
           <div
-            grid gap-3 px-4 py-2 sticky top-0 z-1 bg-pf-surface border-b border-pf-line
-            text="[10.5px] pf-faint" tracking="[0.06em]"
+            grid
+            gap-3
+            px-4
+            py-2
+            sticky
+            top-0
+            z-1
+            bg-pf-surface
+            border-b
+            border-pf-line
+            text="[10.5px] pf-faint"
+            tracking="[0.06em]"
             :style="{ gridTemplateColumns: columns }"
           >
             <span
-              v-for="(header, index) in headers" :key="header"
-              :class="index === headers.length - 1 ? 'text-right' : ''" :title="HEADER_TITLES[header]"
-            >{{ header }}</span>
+              v-for="(header, index) in headers"
+              :key="header"
+              :class="index === headers.length - 1 ? 'text-right' : ''"
+              :title="HEADER_TITLES[header]"
+              >{{ header }}</span
+            >
           </div>
 
           <PlanNodeRow
-            v-for="node in visibleNodes" :key="node.id"
-            :node="node" :query="query" :columns="columns"
+            v-for="node in visibleNodes"
+            :key="node.id"
+            :node="node"
+            :query="query"
+            :columns="columns"
             :selected="node.id === selected.id"
             :hot="node === slowest"
             :collapsed="collapsed.has(node.id)"
@@ -181,22 +247,29 @@ const segmentClass = (active: boolean) =>
               <span text-pf-faint>Planning buffers:</span> {{ formatBuffers(query.planningBuffers) }}
             </div>
             <div v-for="(trigger, index) in query.triggers" :key="index">
-              <span text-pf-faint>Trigger:</span> {{ trigger.name }}<template v-if="trigger.relation"> on {{ trigger.relation }}</template>
+              <span text-pf-faint>Trigger:</span> {{ trigger.name
+              }}<template v-if="trigger.relation"> on {{ trigger.relation }}</template>
               <template v-if="trigger.time !== null"> · {{ formatMs(trigger.time) }}</template>
               <template v-if="trigger.calls !== null"> · {{ trigger.calls }} calls</template>
             </div>
             <div v-if="Object.keys(query.settings).length">
               <span text-pf-faint>Settings:</span>
-              {{ Object.entries(query.settings).map(([name, value]) => `${name} = ${value}`).join(", ") }}
+              {{
+                Object.entries(query.settings)
+                  .map(([name, value]) => `${name} = ${value}`)
+                  .join(", ")
+              }}
             </div>
-            <div v-if="query.jit">
-              <span text-pf-faint>JIT:</span> {{ jitSummary(query.jit) }}
-            </div>
+            <div v-if="query.jit"><span text-pf-faint>JIT:</span> {{ jitSummary(query.jit) }}</div>
           </div>
         </div>
 
         <aside
-          :style="{ flex: '1 1 300px' }" min-w-0 border-pf-line bg-pf-bg aria-label="Selected node"
+          :style="{ flex: '1 1 300px' }"
+          min-w-0
+          border-pf-line
+          bg-pf-bg
+          aria-label="Selected node"
           :class="stacked ? 'border-t' : 'border-l'"
         >
           <PlanNodePanel :node="selected" :hot="selected === slowest" />

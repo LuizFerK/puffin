@@ -6,8 +6,7 @@ import SqlHighlighter from "../SqlHighlighter.vue"
 import Button from "../Button.vue"
 import Modal from "../Modal.vue"
 
-const { pending, rowUpdates, isApplying, applyError, apply, discardAll, previewSql } =
-  inject(RESULT_EDITS_KEY)!
+const { pending, rowUpdates, isApplying, applyError, apply, discardAll, previewSql } = inject(RESULT_EDITS_KEY)!
 
 const showConfirm = ref(false)
 const showPreview = ref(false)
@@ -25,13 +24,10 @@ const label = computed(() => plural(pending.value.size, "pending edit"))
 
 const rowCount = computed(() => rowUpdates.value.updates.length)
 
-const tableNames = computed(() => [
-  ...new Set(rowUpdates.value.updates.map((u) => `${u.schema}.${u.table}`)),
-])
+const tableNames = computed(() => [...new Set(rowUpdates.value.updates.map((u) => `${u.schema}.${u.table}`))])
 
 // Mirrors apply_cell_edits: every UPDATE runs inside one transaction
-const toScript = (statements: string[]) =>
-  ["BEGIN;", ...statements.map((s) => `${s};`), "COMMIT;"].join("\n\n")
+const toScript = (statements: string[]) => ["BEGIN;", ...statements.map((s) => `${s};`), "COMMIT;"].join("\n\n")
 
 function openConfirm() {
   showPreview.value = false
@@ -65,67 +61,63 @@ function confirmApply() {
 <template>
   <div
     v-if="pending.size > 0"
-    flex flex-wrap items-center gap-2.5 px-4 py-2 border-b border-solid border-pf-line shrink-0
+    flex
+    flex-wrap
+    items-center
+    gap-2.5
+    px-4
+    py-2
+    border-b
+    border-solid
+    border-pf-line
+    shrink-0
     class="bg-amber-400/6 text-[11.5px]"
   >
     <span class="text-[13px]" i-lucide-pencil-line text-amber-400 shrink-0 />
     <span text-amber-300 shrink-0>{{ label }}</span>
-    <span text-pf-muted truncate>{{ inTransaction
-      ? "Applies inside the open transaction, through a savepoint"
-      : "Applies in a single transaction" }}</span>
+    <span text-pf-muted truncate>{{
+      inTransaction ? "Applies inside the open transaction, through a savepoint" : "Applies in a single transaction"
+    }}</span>
     <div flex-1 />
-    <button type="button" class="bar-button" title="Review the UPDATE statements before applying them" :disabled="isApplying" @click="openPreview">
+    <button
+      type="button"
+      class="bar-button"
+      title="Review the UPDATE statements before applying them"
+      :disabled="isApplying"
+      @click="openPreview"
+    >
       Preview SQL
     </button>
     <button type="button" class="bar-button" title="Discard changes" :disabled="isApplying" @click="discardAll">
       Discard
     </button>
     <button
-      type="button" class="bar-button bar-button--primary" title="Apply changes" :disabled="isApplying" @click="openConfirm"
+      type="button"
+      class="bar-button bar-button--primary"
+      title="Apply changes"
+      :disabled="isApplying"
+      @click="openConfirm"
     >
       <span v-if="isApplying" i-lucide-loader-circle class="animate-spin" />
       {{ pending.size === 1 ? "Apply edit" : "Apply edits" }}
     </button>
   </div>
 
-  <Modal
-    :open="showConfirm"
-    :wide="showPreview"
-    title="Apply changes"
-    @close="showConfirm = false"
-  >
+  <Modal :open="showConfirm" :wide="showPreview" title="Apply changes" @close="showConfirm = false">
     <div flex flex-col gap-4 text-sm text-gray-400>
       <p>
         This will update
         <span text-amber-400 font-semibold>{{ plural(rowCount, "row") }}</span>
-        ({{ plural(pending.size, "cell") }}) in
-        <span font-mono text-gray-300>{{ tableNames.join(", ") }}</span>.
+        ({{ plural(pending.size, "cell") }}) in <span font-mono text-gray-300>{{ tableNames.join(", ") }}</span
+        >.
       </p>
       <p text-xs text-gray-500>
-        All updates run in a single transaction. If any row no longer matches, nothing is
-        written.
+        All updates run in a single transaction. If any row no longer matches, nothing is written.
       </p>
 
-      <div
-        v-if="showPreview"
-        bg-pf-bg
-        border
-        border-pf-edge
-        rounded-lg
-        p-4
-        max-h-80
-        overflow-y-auto
-      >
+      <div v-if="showPreview" bg-pf-bg border border-pf-edge rounded-lg p-4 max-h-80 overflow-y-auto>
         <span v-if="previewError" text-red-400 text-xs>{{ previewError }}</span>
-        <SqlHighlighter
-          v-else-if="preview"
-          font-mono
-          text-xs
-          leading-5
-          whitespace-pre-wrap
-          break-all
-          :sql="preview"
-        />
+        <SqlHighlighter v-else-if="preview" font-mono text-xs leading-5 whitespace-pre-wrap break-all :sql="preview" />
         <div v-else flex items-center gap-2 text-xs text-gray-500>
           <div i-lucide-loader-2 class="animate-spin"></div>
           Building preview...
@@ -134,11 +126,7 @@ function confirmApply() {
     </div>
 
     <template #footer>
-      <Button
-        variant="secondary"
-        :icon="showPreview ? 'i-lucide-eye-off' : 'i-lucide-eye'"
-        @click="togglePreview"
-      >
+      <Button variant="secondary" :icon="showPreview ? 'i-lucide-eye-off' : 'i-lucide-eye'" @click="togglePreview">
         {{ showPreview ? "Hide SQL" : "Preview SQL" }}
       </Button>
       <div flex-1></div>
@@ -149,16 +137,10 @@ function confirmApply() {
     </template>
   </Modal>
 
-  <Modal
-    :open="applyError !== null"
-    title="Failed to apply changes"
-    @close="applyError = null"
-  >
+  <Modal :open="applyError !== null" title="Failed to apply changes" @close="applyError = null">
     <div v-if="applyError" flex flex-col>
       <PgErrorMessage :error="applyError" />
-      <span text-xs text-gray-500 mt-2>
-        Nothing was written. Your changes are still pending.
-      </span>
+      <span text-xs text-gray-500 mt-2> Nothing was written. Your changes are still pending. </span>
     </div>
 
     <template #footer>
@@ -181,7 +163,9 @@ function confirmApply() {
   font: inherit;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .bar-button:hover:not(:disabled) {

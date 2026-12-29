@@ -1,6 +1,6 @@
 import { ref, computed } from "vue"
 import { lazyStore } from "../helpers/storeHelpers"
-import { format } from 'sql-formatter'
+import { format } from "sql-formatter"
 import type { SavedQuery, HistoryQuery } from "../types"
 import { useSettingsStore, RETENTION_MS } from "./settingsStore"
 
@@ -28,7 +28,9 @@ let loading: Promise<void> | undefined
 
 function loadQueries() {
   if (loaded.value) return Promise.resolve()
-  return loading ??= readQueries().finally(() => { loading = undefined })
+  return (loading ??= readQueries().finally(() => {
+    loading = undefined
+  }))
 }
 
 async function readQueries() {
@@ -120,10 +122,10 @@ async function clearHistory() {
 
 async function formatQuery(queryText: string) {
   const fomattedQuery = format(queryText, {
-    language: 'postgresql',
-    keywordCase: 'upper',
-    dataTypeCase: 'upper',
-    logicalOperatorNewline: 'after'
+    language: "postgresql",
+    keywordCase: "upper",
+    dataTypeCase: "upper",
+    logicalOperatorNewline: "after",
   })
 
   return fomattedQuery

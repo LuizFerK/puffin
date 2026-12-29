@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, shallowRef } from "vue"
 import type { CellValue, ResultColumn } from "../../types"
-import {
-  compactViewerText,
-  editorText,
-  parseCellKey,
-  previewCellValue,
-  viewerText,
-} from "../../helpers/cellHelpers"
+import { compactViewerText, editorText, parseCellKey, previewCellValue, viewerText } from "../../helpers/cellHelpers"
 import { RESULT_EDITS_KEY } from "../../composables/useResultEdits"
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu.vue"
 import ResultsCellEditor from "./ResultsCellEditor.vue"
@@ -169,7 +163,14 @@ function setViewerNull() {
           <th
             v-for="(col, j) in columnMeta"
             :key="col.name"
-            class="head-cell" px-3 border-l border-solid border-l-pf-hover font-semibold text-pf-strong whitespace-nowrap
+            class="head-cell"
+            px-3
+            border-l
+            border-solid
+            border-l-pf-hover
+            font-semibold
+            text-pf-strong
+            whitespace-nowrap
             :class="alignRight(j) ? 'text-right' : ''"
           >
             {{ col.name }} <span text-pf-faint font-normal>{{ col.type_name }}</span>
@@ -181,18 +182,13 @@ function setViewerNull() {
           v-for="(row, i) in rows"
           :key="i"
           v-memo="[row, editingCol(i), pendingByRow.get(i)]"
-          class="body-row" hover:bg-pf-hover
+          class="body-row"
+          hover:bg-pf-hover
           :class="i % 2 ? 'zebra-row' : ''"
         >
           <td py-1.5 px-2.5 text-right text-pf-dim>{{ i + 1 }}</td>
           <template v-for="(_, j) in row" :key="j">
-            <td
-              v-if="editingCol(i) === j"
-              p-0
-              min-w-40
-              max-w-xs
-              border-l border-solid border-l-pf-hover
-            >
+            <td v-if="editingCol(i) === j" p-0 min-w-40 max-w-xs border-l border-solid border-l-pf-hover>
               <ResultsCellEditor
                 :initial-text="initialEditorText(i, j)"
                 :type-name="columnMeta[j].type_name"
@@ -204,7 +200,9 @@ function setViewerNull() {
               v-else
               py-1.5
               px-3
-              border-l border-solid border-l-pf-hover
+              border-l
+              border-solid
+              border-l-pf-hover
               whitespace-nowrap
               :class="cellClass(i, j)"
               @click="onCellClick($event, i, j)"

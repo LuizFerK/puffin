@@ -6,13 +6,7 @@ import ThemeCard from "./ThemeCard.vue"
 import ThemePreview from "./ThemePreview.vue"
 import ColorField from "./ColorField.vue"
 import { useSettingsStore } from "../../stores/settingsStore"
-import {
-  APP_THEMES,
-  CUSTOM_THEME_ID,
-  PUFFIN_THEME_ID,
-  THEME_COLOR_FIELDS,
-  deriveTokens,
-} from "../../theme/appThemes"
+import { APP_THEMES, CUSTOM_THEME_ID, PUFFIN_THEME_ID, THEME_COLOR_FIELDS, deriveTokens } from "../../theme/appThemes"
 
 const { appTheme, customThemeColors, isAppearanceDefault, selectAppTheme, updateCustomThemeColor } = useSettingsStore()
 
@@ -31,7 +25,14 @@ const isCustom = computed(() => appTheme.value === CUSTOM_THEME_ID)
       <ResetButton v-if="!isAppearanceDefault" @click="selectAppTheme(PUFFIN_THEME_ID)" />
     </template>
 
-    <div role="radiogroup" aria-label="Theme" grid gap-2.5 p-3 style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))">
+    <div
+      role="radiogroup"
+      aria-label="Theme"
+      grid
+      gap-2.5
+      p-3
+      style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr))"
+    >
       <ThemeCard
         v-for="theme in presets"
         :key="theme.id"
@@ -50,7 +51,14 @@ const isCustom = computed(() => appTheme.value === CUSTOM_THEME_ID)
       </ThemeCard>
     </div>
 
-    <div v-if="isCustom && customThemeColors" border-t border-pf-line py-2 grid style="grid-template-columns: repeat(auto-fill, minmax(300px, 1fr))">
+    <div
+      v-if="isCustom && customThemeColors"
+      border-t
+      border-pf-line
+      py-2
+      grid
+      style="grid-template-columns: repeat(auto-fill, minmax(300px, 1fr))"
+    >
       <ColorField
         v-for="field in THEME_COLOR_FIELDS"
         :key="field.key"

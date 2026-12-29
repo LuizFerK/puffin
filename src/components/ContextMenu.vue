@@ -95,9 +95,17 @@ onBeforeUnmount(() => {
           :disabled="item.disabled"
           @click="select(item)"
         >
-          <div class="text-[14px]"
-             shrink-0 text-pf-muted
-            :class="item.checked === undefined ? item.icon : item.checked ? 'i-lucide-square-check !text-emerald-400' : 'i-lucide-square'"
+          <div
+            class="text-[14px]"
+            shrink-0
+            text-pf-muted
+            :class="
+              item.checked === undefined
+                ? item.icon
+                : item.checked
+                  ? 'i-lucide-square-check !text-emerald-400'
+                  : 'i-lucide-square'
+            "
           ></div>
           <!-- With a hint the label stays by its icon and the hint takes the right edge -->
           <span :class="item.hint ? 'flex-1 text-left' : ''">{{ item.label }}</span>
