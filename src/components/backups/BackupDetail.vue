@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue"
-import ActionButton from "./ActionButton.vue"
+import Button from "../Button.vue"
 import { formatBytes, formatDuration } from "../../helpers/backupHelpers"
 import { formatBackupCreated, formatBackupShortDate } from "./format"
 import type { Backup } from "../../types"
@@ -32,32 +32,34 @@ const source = computed(
   <div flex flex-col gap-5 shrink-0>
     <div flex flex-wrap items-start gap-3>
       <div min-w-0 style="flex: 1 1 260px">
-        <div text-pf-label class="text-[10.5px] tracking-[0.06em]">BACKUP</div>
-        <h2 m-0 mt-1.5 truncate text-pf-title font-semibold class="text-[18px]">
+        <div text-pf-label class="text-caption tracking-[0.06em]">BACKUP</div>
+        <h2 m-0 mt-1.5 truncate text-pf-title font-semibold class="text-heading">
           {{ backup.database }} · {{ formatBackupShortDate(backup.createdAt) }}
         </h2>
       </div>
-      <ActionButton
-        variant="danger"
+      <Button
+        size="34"
+        variant="secondary"
+        danger
         icon="i-lucide-trash-2"
         title="Delete backup"
         aria-label="Delete backup"
         :disabled="isRunning"
         @click="$emit('delete')"
       />
-      <ActionButton variant="solid" icon="i-lucide-rotate-ccw" :disabled="isRunning" @click="$emit('restore')">
+      <Button size="34" variant="solid" icon="i-lucide-rotate-ccw" :disabled="isRunning" @click="$emit('restore')">
         Restore…
-      </ActionButton>
+      </Button>
     </div>
 
     <dl m-0 grid grid-cols-3 gap-px overflow-hidden rounded-10px border border-pf-line bg-pf-line>
       <div v-for="fact in facts" :key="fact.label" min-w-0 px-3.5 py-3 bg-pf-bg>
-        <dt text-pf-label class="text-[10.5px] tracking-[0.06em]">{{ fact.label }}</dt>
+        <dt text-pf-label class="text-caption tracking-[0.06em]">{{ fact.label }}</dt>
         <dd m-0 mt-1.25 truncate text-pf-title font-semibold>{{ fact.value }}</dd>
       </div>
     </dl>
 
-    <dl m-0 flex flex-col gap-2 text-pf-muted class="text-[11.5px]">
+    <dl m-0 flex flex-col gap-2 text-pf-muted class="text-compact">
       <div flex gap-2.5 min-w-0>
         <dt w-22.5 shrink-0 text-pf-label>Source</dt>
         <dd m-0 min-w-0 flex items-center gap-1.5 text-pf-text>
@@ -87,7 +89,7 @@ const source = computed(
             @click="$emit('reveal')"
           >
             <span truncate>{{ backup.path }}</span>
-            <span i-lucide-external-link shrink-0 text-pf-faint class="text-[11px]"></span>
+            <span i-lucide-external-link shrink-0 text-pf-faint class="text-small"></span>
           </button>
         </dd>
       </div>

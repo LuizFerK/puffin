@@ -5,8 +5,11 @@ const DAY_MS = 86_400_000
 
 const startOfDay = (timestamp: number) => new Date(timestamp).setHours(0, 0, 0, 0)
 
+/** Calendar days from one timestamp to a later one, whatever their times of day. */
+export const daysBetween = (from: number, to: number) => Math.round((startOfDay(to) - startOfDay(from)) / DAY_MS)
+
 export function dayLabel(timestamp: number, now = Date.now()) {
-  const days = Math.round((startOfDay(now) - startOfDay(timestamp)) / DAY_MS)
+  const days = daysBetween(timestamp, now)
   if (days === 0) return "Today"
   if (days === 1) return "Yesterday"
   return new Date(timestamp).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })

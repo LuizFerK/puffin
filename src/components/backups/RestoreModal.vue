@@ -77,9 +77,9 @@ function confirm() {
 }
 
 function stepClass(i: number) {
-  if (i < step.value) return "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-  if (i === step.value) return "border-emerald-500/60 text-emerald-400"
-  return "border-gray-800 text-gray-600"
+  if (i < step.value) return "bg-pf-accent/15 border-pf-accent/40 text-pf-accent-bright"
+  if (i === step.value) return "border-pf-accent/60 text-pf-accent-bright"
+  return "border-pf-line text-pf-dim"
 }
 </script>
 
@@ -89,8 +89,8 @@ function stepClass(i: number) {
       <!-- Step indicator -->
       <div flex items-center gap-2 text-xs>
         <template v-for="(label, i) in STEPS" :key="label">
-          <div v-if="i > 0" flex-1 h-px :class="i <= step ? 'bg-emerald-500/40' : 'bg-gray-800'"></div>
-          <div flex items-center gap-1.5 :class="i <= step ? 'text-gray-200' : 'text-gray-600'">
+          <div v-if="i > 0" flex-1 h-px :class="i <= step ? 'bg-pf-accent/40' : 'bg-pf-line'"></div>
+          <div flex items-center gap-1.5 :class="i <= step ? 'text-pf-strong' : 'text-pf-dim'">
             <span
               w-5
               h-5
@@ -98,7 +98,7 @@ function stepClass(i: number) {
               flex
               items-center
               justify-center
-              text="[10px]"
+              text="tiny"
               font-semibold
               border
               :class="stepClass(i)"
@@ -113,25 +113,25 @@ function stepClass(i: number) {
 
       <!-- Step 1: target -->
       <div v-if="step === 0" flex flex-col gap-3>
-        <p text-gray-400>
+        <p text-pf-muted>
           Where should the backup of
-          <span text-gray-200 font-medium>{{ backup.connectionName }}</span>
+          <span text-pf-strong font-medium>{{ backup.connectionName }}</span>
           from {{ formatDateTime(backup.createdAt) }} be restored?
         </p>
         <ConnectionPicker v-model="targetId" :connections="connections" :source-id="backup.connectionId" />
-        <p v-if="isSource" text-xs text-amber-400>
+        <p v-if="isSource" text-xs text-warn-400>
           This is the connection the backup was taken from. Anything changed since then will be lost.
         </p>
       </div>
 
       <!-- Step 2: mode -->
       <div v-else-if="step === 1" flex flex-col gap-2>
-        <p text-gray-400 mb-1>How should the target database be overwritten?</p>
+        <p text-pf-muted mb-1>How should the target database be overwritten?</p>
         <SelectableCard v-for="m in MODES" :key="m.value" :selected="mode === m" @click="mode = m">
-          <div :class="[m.icon, mode === m ? 'text-emerald-400' : 'text-gray-600']" mt-0.5 shrink-0></div>
+          <div :class="[m.icon, mode === m ? 'text-pf-accent-bright' : 'text-pf-dim']" mt-0.5 shrink-0></div>
           <div flex flex-col gap-0.5>
-            <span text-gray-200>{{ m.label }}</span>
-            <span text-xs text-gray-500>{{ m.description }}</span>
+            <span text-pf-strong>{{ m.label }}</span>
+            <span text-xs text-pf-faint>{{ m.description }}</span>
           </div>
         </SelectableCard>
       </div>
@@ -139,22 +139,22 @@ function stepClass(i: number) {
       <!-- Step 3: confirm -->
       <div v-else-if="target" flex flex-col gap-4>
         <dl grid gap-x-4 gap-y-2 m-0 text-xs style="grid-template-columns: auto 1fr">
-          <dt text-gray-500>Backup</dt>
-          <dd m-0 text-gray-300 truncate>
+          <dt text-pf-faint>Backup</dt>
+          <dd m-0 text-pf-text truncate>
             {{ backup.connectionName }}
-            <span text-gray-500>· {{ formatDateTime(backup.createdAt) }}</span>
+            <span text-pf-faint>· {{ formatDateTime(backup.createdAt) }}</span>
           </dd>
-          <dt text-gray-500>Target</dt>
-          <dd m-0 text-gray-300 truncate>
+          <dt text-pf-faint>Target</dt>
+          <dd m-0 text-pf-text truncate>
             {{ targetLabel }}
-            <span text-gray-500 font-mono>· {{ target.host }}:{{ target.port }}/{{ target.database }}</span>
+            <span text-pf-faint font-mono>· {{ target.host }}:{{ target.port }}/{{ target.database }}</span>
           </dd>
-          <dt text-gray-500>Mode</dt>
-          <dd m-0 text-gray-300>{{ mode.label }}</dd>
+          <dt text-pf-faint>Mode</dt>
+          <dd m-0 text-pf-text>{{ mode.label }}</dd>
         </dl>
 
-        <div flex flex-col gap-3 p-3 rounded-lg bg-red-500="/5" border border-red-500="/30">
-          <div flex gap-2 text-red-400>
+        <div flex flex-col gap-3 p-3 rounded-lg bg-danger-500="/5" border border-danger-500="/30">
+          <div flex gap-2 text-danger-400>
             <div i-lucide-triangle-alert mt-0.5 shrink-0></div>
             <span text-xs leading-5>
               This overwrites data in
@@ -174,7 +174,7 @@ function stepClass(i: number) {
           >
             <template #label>
               <span text-xs font-normal>
-                Type <span font-mono font-semibold text-gray-200>{{ targetLabel }}</span> to confirm
+                Type <span font-mono font-semibold text-pf-strong>{{ targetLabel }}</span> to confirm
               </span>
             </template>
           </FormInput>
@@ -183,12 +183,12 @@ function stepClass(i: number) {
     </div>
 
     <template #footer>
-      <Button variant="secondary" @click="back">{{ step === 0 ? "Cancel" : "Back" }}</Button>
-      <Button v-if="!isLastStep" variant="primary" :disabled="!canAdvance" @click="next">
+      <Button variant="ghost" @click="back">{{ step === 0 ? "Cancel" : "Back" }}</Button>
+      <Button v-if="!isLastStep" variant="solid" :disabled="!canAdvance" @click="next">
         Next
         <div i-lucide-chevron-right></div>
       </Button>
-      <Button v-else variant="danger" icon="i-lucide-archive-restore" :disabled="!canRestore" @click="confirm">
+      <Button v-else variant="solid" danger icon="i-lucide-archive-restore" :disabled="!canRestore" @click="confirm">
         Restore
       </Button>
     </template>

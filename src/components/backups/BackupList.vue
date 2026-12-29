@@ -18,14 +18,14 @@ defineEmits<{
     <div v-if="total === 0" flex flex-col items-center gap-2 mt-16 text-center>
       <div i-lucide-archive text-2xl text-pf-dim mb-2></div>
       <p m-0 text-pf-soft>No backups yet</p>
-      <p m-0 text-pf-faint class="text-[11.5px]">Click "New backup" to back up a connection.</p>
+      <p m-0 text-pf-faint class="text-compact">Click "New backup" to back up a connection.</p>
     </div>
 
     <section v-for="group in groups" :key="group.id">
-      <h3 m-0 flex items-center gap-2 px-2 pt-2.5 pb-2 text-pf-soft font-semibold class="text-[12.5px]">
+      <h3 m-0 flex items-center gap-2 px-2 pt-2.5 pb-2 text-pf-soft font-semibold class="text-body">
         <span w-1.75 h-1.75 shrink-0 rounded-full :style="{ background: group.color }"></span>
         <span truncate>{{ group.name }}</span>
-        <span text-pf-faint font-normal class="text-[11px]">{{ group.backups.length }}</span>
+        <span text-pf-faint font-normal class="text-small">{{ group.backups.length }}</span>
       </h3>
       <BackupListItem
         v-for="backup in group.backups"

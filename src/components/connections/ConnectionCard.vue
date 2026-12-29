@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { plural } from "../../helpers/stringHelpers"
+import Button from "../Button.vue"
 import type { Connection } from "../../types"
 
 defineProps<{
@@ -22,11 +24,10 @@ defineEmits<{
     p="[14px]"
     rounded="[10px]"
     border
-    border-solid
     cursor-pointer
     outline-none
     transition-colors
-    focus-visible:border-emerald-500
+    focus-visible:border-pf-accent
     :title="
       isDefault
         ? 'Default connection for new console tabs'
@@ -62,43 +63,31 @@ defineEmits<{
             px="[6px]"
             rounded="[4px]"
             class="bg-pf-accent-bright/12"
-            text="[rgb(var(--pf-accent-soft))] [10.5px]"
+            text="[rgb(var(--pf-accent-soft))] caption"
             >default</span
           >
         </div>
         <div
           mt="[4px]"
           text-pf-muted
-          text="[11.5px]"
+          text="compact"
           truncate
           :title="`${connection.host}:${connection.port}/${connection.database}`"
         >
           {{ connection.host }}:{{ connection.port }}/{{ connection.database }}
         </div>
       </div>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="26"
+        icon="i-lucide-ellipsis"
         aria-label="More actions"
         title="More actions"
-        w="[26px]"
-        h="[26px]"
-        shrink-0
-        grid
-        place-items-center
-        border-none
-        rounded="[6px]"
-        bg-transparent
-        text-pf-label
-        cursor-pointer
-        hover:bg-pf-hover
-        hover:text-pf-text
         @click.stop="$emit('menu', $event)"
-      >
-        <span i-lucide-ellipsis w="[15px]" h="[15px]"></span>
-      </button>
+      />
     </div>
 
-    <div flex items-center gap="[8px]" mt="[14px]" pt="[12px]" border-t border-t-solid border-pf-line text="[11px]">
+    <div flex items-center gap="[8px]" mt="[14px]" pt="[12px]" border-t border-pf-line text="small">
       <span
         v-if="connection.ssl"
         shrink-0
@@ -123,29 +112,17 @@ defineEmits<{
       >
       <span v-if="connection.username" text-pf-label truncate>{{ connection.username }}</span>
       <div flex-1></div>
-      <span v-if="openTabs" shrink-0 text-pf-muted>{{ openTabs }} {{ openTabs === 1 ? "tab" : "tabs" }} open</span>
-      <button
-        type="button"
-        shrink-0
-        flex
-        items-center
-        gap="[5px]"
-        h="[24px]"
-        px="[8px]"
-        border
-        border-solid
-        border-pf-edge
-        rounded="[5px]"
-        bg-transparent
-        text-pf-text
-        text="[11px]"
-        cursor-pointer
-        hover:bg-pf-hover
+      <span v-if="openTabs" shrink-0 text-pf-muted>{{ plural(openTabs, "tab") }} open</span>
+      <Button
+        class="text-small"
+        variant="outline"
+        size="24"
+        icon="i-lucide-terminal"
         title="Open a console tab on this connection"
         @click.stop="$emit('open')"
       >
-        <span i-lucide-terminal w="[12px]" h="[12px]"></span>Open
-      </button>
+        Open
+      </Button>
     </div>
   </div>
 </template>

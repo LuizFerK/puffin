@@ -26,7 +26,7 @@ defineEmits<{
         mb="[6px]"
       ></span>
       <span text-pf-soft>{{ filtered ? "No saved query matches" : "No saved queries yet" }}</span>
-      <span text-pf-faint text="[11.5px]">{{
+      <span text-pf-faint text="compact">{{
         filtered ? "Try another name, SQL fragment or connection." : "Save queries from a console tab."
       }}</span>
     </div>

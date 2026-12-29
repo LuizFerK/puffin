@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GroupHeader from "../GroupHeader.vue"
 import HistoryListItem from "./HistoryListItem.vue"
+import { plural } from "../../helpers/stringHelpers"
 import type { HistoryQuery } from "../../types"
 
 defineProps<{
@@ -20,11 +21,11 @@ defineEmits<{
     <section v-for="group in groups" :key="group.label" mt="[26px]">
       <GroupHeader
         :name="group.label"
-        :count="`${group.queries.length} ${group.queries.length === 1 ? 'query' : 'queries'}`"
+        :count="plural(group.queries.length, 'query', 'queries')"
         count-style="text"
         mb="[8px]"
       />
-      <div border border-solid border-pf-line rounded="[10px]" overflow-hidden bg-pf-surface>
+      <div border border-pf-line rounded="[10px]" overflow-hidden bg-pf-surface>
         <HistoryListItem
           v-for="query in group.queries"
           :key="query.id"

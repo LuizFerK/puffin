@@ -13,7 +13,9 @@ import SearchInput from "../components/SearchInput.vue"
 import { useConsoleStore } from "../stores/consoleStore"
 import { useConnectionStore } from "../stores/connectionStore"
 import { toConnectionParams } from "../helpers/connectionHelpers"
-import type { Connection, PgError } from "../types"
+import { plural } from "../helpers/stringHelpers"
+import { toAppError } from "../helpers/errorHelpers"
+import type { Connection } from "../types"
 
 const {
   connections,
@@ -42,8 +44,6 @@ const openTabCounts = computed(() =>
     return id ? counts.set(id, (counts.get(id) ?? 0) + 1) : counts
   }, new Map<string, number>()),
 )
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 const subtitle = computed(() => {
   const groups = Object.keys(groupedConnections.value).length
@@ -87,24 +87,15 @@ const menuItems = computed<ContextMenuItem[]>(() => {
       disabled: activeConnectionId.value === conn.id,
       action: () => setActiveConnection(conn.id),
     },
-    { label: "Delete", icon: "i-lucide-trash", separated: true, action: () => openDeleteModal(conn) },
+    { label: "Delete", icon: "i-lucide-trash", separated: true, action: () => (connectionToDelete.value = conn) },
   ]
 })
 
 // Delete confirmation
 const connectionToDelete = ref<Connection | null>(null)
-const isDeleteModalOpen = ref(false)
-
-function openDeleteModal(conn: Connection) {
-  connectionToDelete.value = conn
-  isDeleteModalOpen.value = true
-}
 
 async function confirmDelete() {
-  if (connectionToDelete.value) {
-    await removeConnection(connectionToDelete.value.id)
-  }
-  isDeleteModalOpen.value = false
+  if (connectionToDelete.value) await removeConnection(connectionToDelete.value.id)
   connectionToDelete.value = null
 }
 
@@ -144,7 +135,7 @@ async function testConnection() {
     const ms = Math.round(performance.now() - started)
     formStatus.value = { kind: "ok", message: `Connected in ${ms} ms · ${plural(databases.length, "database")}` }
   } catch (error) {
-    formStatus.value = { kind: "error", message: (error as PgError)?.detail ?? String(error) }
+    formStatus.value = { kind: "error", message: toAppError(error).detail }
   }
 }
 
@@ -169,7 +160,7 @@ function closeForm() {
 </script>
 
 <template>
-  <div h-full flex bg-pf-bg text-pf-text text="[12.5px]">
+  <div h-full flex bg-pf-bg text-pf-text>
     <div flex-1 min-w-0 overflow-y-auto px="[32px]" py="[28px]">
       <PageHeader title="Connections" :subtitle="loaded ? subtitle : ''">
         <SearchInput
@@ -181,24 +172,7 @@ function closeForm() {
           label="Filter connections"
           placeholder="Filter by name or host"
         />
-        <button
-          type="button"
-          flex
-          items-center
-          gap="[7px]"
-          h="[34px]"
-          px="[14px]"
-          border-none
-          rounded="[7px]"
-          bg="emerald-500/10 hover:emerald-500/20"
-          text-emerald-400
-          text="[12.5px]"
-          font-medium
-          cursor-pointer
-          @click="openForm"
-        >
-          <span i-lucide-plus w="[15px]" h="[15px]"></span>New connection
-        </button>
+        <Button size="34" variant="solid" icon="i-lucide-plus" @click="openForm">New connection</Button>
       </PageHeader>
 
       <div
@@ -212,7 +186,7 @@ function closeForm() {
       >
         <span i-lucide-search-x w="[22px]" h="[22px]" text-pf-dim mb="[6px]"></span>
         <span text-pf-soft>No connection matches</span>
-        <span text-pf-faint text="[11.5px]">Try another name or host.</span>
+        <span text-pf-faint text="compact">Try another name or host.</span>
       </div>
 
       <section v-for="group in visibleGroups" :key="group.name" mt="[28px]">
@@ -244,16 +218,16 @@ function closeForm() {
 
     <ContextMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menuItems" @close="menu = null" />
 
-    <Modal :open="isDeleteModalOpen" title="Delete Connection" @close="isDeleteModalOpen = false">
-      <p text-sm text-gray-400>
+    <Modal :open="connectionToDelete !== null" title="Delete Connection" @close="connectionToDelete = null">
+      <p text-sm text-pf-muted>
         Are you sure you want to delete
-        <span font-semibold text-gray-200>{{ connectionToDelete?.name }}</span
+        <span font-semibold text-pf-strong>{{ connectionToDelete?.name }}</span
         >? This action cannot be undone. Console tabs keep their SQL but lose their results, unapplied cell edits and
         open transactions (rolled back) for this connection.
       </p>
       <template #footer>
-        <Button variant="secondary" @click="isDeleteModalOpen = false">Cancel</Button>
-        <Button variant="danger" @click="confirmDelete">Delete</Button>
+        <Button variant="ghost" @click="connectionToDelete = null">Cancel</Button>
+        <Button variant="solid" danger @click="confirmDelete">Delete</Button>
       </template>
     </Modal>
   </div>

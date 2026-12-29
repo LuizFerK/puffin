@@ -28,11 +28,10 @@ const sql = computed(() => oneLine(props.query.code))
     mb="[4px]"
     rounded="[8px]"
     border
-    border-solid
     cursor-pointer
     outline-none
     transition-colors
-    focus-visible:border-emerald-500
+    focus-visible:border-pf-accent
     :class="
       isActive
         ? 'border-pf-accent-bright/35 bg-pf-accent-bright/5'
@@ -45,14 +44,14 @@ const sql = computed(() => oneLine(props.query.code))
     <span flex items-center gap="[8px]" min-w-0>
       <span w="[7px]" h="[7px]" rounded-full shrink-0 :style="{ background: color }"></span>
       <span flex-1 min-w-0 text-pf-title font-medium truncate>{{ query.name }}</span>
-      <span shrink-0 text-pf-faint text="[11px]">{{ savedDate(query.date) }}</span>
+      <span shrink-0 text-pf-faint text="small">{{ savedDate(query.date) }}</span>
     </span>
-    <span block mt="[5px]" pl="[15px]" text-pf-muted text="[11.5px]" truncate>{{ sql }}</span>
+    <span block mt="[5px]" pl="[15px]" text-pf-muted text="compact" truncate>{{ sql }}</span>
     <TargetChip
       mt="[6px]"
       pl="[15px]"
       text-pf-faint
-      text="[11px]"
+      text="small"
       :dot="false"
       :connection-name="query.connectionName"
       :database="query.database"

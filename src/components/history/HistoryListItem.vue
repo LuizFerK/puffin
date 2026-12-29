@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed } from "vue"
+import Button from "../Button.vue"
 import SqlHighlighter from "../SqlHighlighter.vue"
 import TargetChip from "../TargetChip.vue"
+import { useCopyFeedback } from "../../composables/useCopyFeedback"
 import { clockTime, leadingKeyword, oneLine } from "../../helpers/historyHelpers"
 import type { HistoryQuery } from "../../types"
 
@@ -16,9 +18,9 @@ defineEmits<{
   delete: []
 }>()
 
-const BLUE = "bg-[rgba(96,165,250,0.12)] text-[#93C5FD]"
-const AMBER = "bg-[rgba(251,191,36,0.12)] text-[#FCD34D]"
-const RED = "bg-[rgba(248,113,113,0.12)] text-[#FCA5A5]"
+const BLUE = "bg-info-400/12 text-info-300"
+const AMBER = "bg-warn-400/12 text-warn-300"
+const RED = "bg-danger-400/12 text-danger-300"
 const GREEN = "bg-pf-accent-bright/12 text-pf-accent-soft"
 const VIOLET = "bg-[rgba(192,132,252,0.12)] text-[#D8B4FE]"
 const PINK = "bg-[rgba(244,114,182,0.12)] text-[#F9A8D4]"
@@ -48,13 +50,7 @@ const keyword = computed(() => leadingKeyword(props.query.code))
 const tone = computed(() => KEYWORD_TONES[keyword.value] ?? "bg-pf-hover text-pf-soft")
 const sql = computed(() => oneLine(props.query.code))
 
-const copied = ref(false)
-
-async function copy() {
-  await navigator.clipboard.writeText(props.query.code)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 1200)
-}
+const { copied, copy } = useCopyFeedback(1200)
 </script>
 
 <template>
@@ -63,7 +59,6 @@ async function copy() {
     py="[11px]"
     px="[16px]"
     border-b
-    border-b-solid
     border-pf-hover
     last:border-b-0
     transition-colors
@@ -84,13 +79,13 @@ async function copy() {
       @dblclick="$emit('open')"
     >
       <span text-pf-label>{{ clockTime(query.timestamp) }}</span>
-      <span justify-self-start px="[7px]" py="[1px]" rounded="[4px]" text="[10.5px]" font-semibold :class="tone">{{
+      <span justify-self-start px="[7px]" py="[1px]" rounded="[4px]" text="caption" font-semibold :class="tone">{{
         keyword
       }}</span>
       <span text-pf-text truncate>{{ sql }}</span>
       <TargetChip
         text-pf-muted
-        text="[11.5px]"
+        text="compact"
         whitespace-nowrap
         :connection-name="query.connectionName"
         :database="query.database"
@@ -102,62 +97,32 @@ async function copy() {
         transition-opacity
         :class="expanded ? 'opacity-100' : 'opacity-55 group-hover:opacity-100 group-focus-within:opacity-100'"
       >
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="26"
+          :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"
           :aria-label="copied ? 'Copied' : 'Copy SQL'"
           :title="copied ? 'Copied' : 'Copy SQL'"
-          w="[26px]"
-          h="[26px]"
-          grid
-          place-items-center
-          border-none
-          rounded="[6px]"
-          bg-transparent
-          text-pf-muted
-          cursor-pointer
-          hover:bg-pf-hover
-          hover:text-pf-text
-          @click.stop="copy"
-        >
-          <span :class="copied ? 'i-lucide-check' : 'i-lucide-copy'" w="[13px]" h="[13px]"></span>
-        </button>
-        <button
-          type="button"
+          @click.stop="copy(query.code)"
+        />
+        <Button
+          variant="ghost"
+          danger
+          size="26"
+          icon="i-lucide-trash"
           aria-label="Delete"
           title="Delete"
-          w="[26px]"
-          h="[26px]"
-          grid
-          place-items-center
-          border-none
-          rounded="[6px]"
-          bg-transparent
-          text-pf-muted
-          cursor-pointer
-          hover:bg-pf-hover
-          class="hover:text-[#FCA5A5]"
           @click.stop="$emit('delete')"
-        >
-          <span i-lucide-trash w="[13px]" h="[13px]"></span>
-        </button>
-        <button
-          type="button"
+        />
+        <Button
+          class="text-compact"
+          variant="solid"
+          size="26"
           title="Open in a new console tab"
-          flex
-          items-center
-          h="[26px]"
-          px="[9px]"
-          border-none
-          rounded="[6px]"
-          bg="emerald-500/10 hover:emerald-500/20"
-          text-emerald-400
-          text="[11.5px]"
-          font-medium
-          cursor-pointer
           @click.stop="$emit('open')"
         >
           Open
-        </button>
+        </Button>
       </span>
     </div>
     <div
@@ -170,13 +135,12 @@ async function copy() {
       rounded="[8px]"
       bg-pf-bg
       border
-      border-solid
       border-pf-line
       overflow-x-auto
     >
       <SqlHighlighter
         :sql="query.code.trim()"
-        class="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[21px] [font-variant-ligatures:none]"
+        class="whitespace-pre-wrap break-words font-mono text-body leading-[21px] [font-variant-ligatures:none]"
       />
     </div>
   </div>

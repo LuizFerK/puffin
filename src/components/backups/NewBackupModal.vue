@@ -40,19 +40,19 @@ function start() {
 <template>
   <Modal :open="open" title="New backup" @close="emit('close')">
     <div flex flex-col gap-4>
-      <p text-sm text-gray-400>
+      <p text-sm text-pf-muted>
         Pick the connection to back up. Puffin runs
-        <code text-xs text-gray-300>pg_dump</code> in custom format and keeps the file in its data folder.
+        <code text-xs text-pf-text>pg_dump</code> in custom format and keeps the file in its data folder.
       </p>
 
       <!-- Step 1: groups -->
       <div v-if="selectedGroup === null" flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1>
-        <p v-if="groupNames.length === 0" text-xs text-gray-600 py-2>No connections configured yet.</p>
+        <p v-if="groupNames.length === 0" text-xs text-pf-dim py-2>No connections configured yet.</p>
         <SelectableCard v-for="name in groupNames" :key="name" items-center @click="openGroup(name)">
-          <div i-lucide-folder text-gray-500 shrink-0></div>
-          <span flex-1 text-sm text-gray-200 truncate>{{ name }}</span>
-          <span shrink-0 text-xs text-gray-500>{{ groups[name].length }}</span>
-          <div i-lucide-chevron-right text-gray-600 shrink-0></div>
+          <div i-lucide-folder text-pf-faint shrink-0></div>
+          <span flex-1 text-sm text-pf-strong truncate>{{ name }}</span>
+          <span shrink-0 text-xs text-pf-faint>{{ groups[name].length }}</span>
+          <div i-lucide-chevron-right text-pf-dim shrink-0></div>
         </SelectableCard>
       </div>
 
@@ -65,11 +65,10 @@ function start() {
           gap-1.5
           self-start
           bg-transparent
-          border-none
           p-0
           text-xs
-          text-gray-500
-          hover:text-gray-300
+          text-pf-faint
+          hover:text-pf-text
           cursor-pointer
           outline-none
           transition-colors
@@ -77,16 +76,16 @@ function start() {
         >
           <div i-lucide-chevron-left></div>
           All groups
-          <span text-gray-700>/</span>
-          <span text-gray-300 font-medium>{{ selectedGroup }}</span>
+          <span text-pf-edge-strong>/</span>
+          <span text-pf-text font-medium>{{ selectedGroup }}</span>
         </button>
         <ConnectionPicker v-model="selectedId" :connections="groupConnections" />
       </div>
     </div>
 
     <template #footer>
-      <Button variant="secondary" @click="emit('close')">Cancel</Button>
-      <Button variant="primary" icon="i-lucide-database-backup" :disabled="!selected" @click="start">
+      <Button variant="ghost" @click="emit('close')">Cancel</Button>
+      <Button variant="solid" icon="i-lucide-database-backup" :disabled="!selected" @click="start">
         Start backup
       </Button>
     </template>
