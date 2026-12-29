@@ -1,6 +1,6 @@
 [package]
 name = "puffin"
-version = "1.0.0"
+version = "1.1.0"
 description = "PostgreSQL GUI"
 authors = ["LuizFerK"]
 license = "MIT"
