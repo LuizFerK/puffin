@@ -1,6 +1,7 @@
 import { defineConfig } from "vite"
 import vue from "@vitejs/plugin-vue"
 import UnoCSS from "unocss/vite"
+import { fileURLToPath } from "node:url"
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST
@@ -8,6 +9,14 @@ const host = process.env.TAURI_DEV_HOST
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [vue(), UnoCSS()],
+
+  // The Monaco core alone is about 4 MB; Tauri serves it from disk, so splitting it would buy nothing
+  build: { chunkSizeWarningLimit: 5000 },
+
+  // Exact match only, so deep imports such as the workers still reach the package; covers monaco-vim's import too
+  resolve: {
+    alias: [{ find: /^monaco-editor$/, replacement: fileURLToPath(new URL("./src/monaco.ts", import.meta.url)) }],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

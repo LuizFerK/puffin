@@ -11,3 +11,9 @@ declare module "monaco-editor/esm/vs/basic-languages/sql/sql.js" {
   export const conf: languages.LanguageConfiguration
   export const language: languages.IMonarchLanguage
 }
+
+declare module "monaco-editor/esm/vs/editor/edcore.main.js" {
+  export * from "monaco-editor"
+}
+
+declare module "monaco-editor/esm/vs/language/json/monaco.contribution.js"
