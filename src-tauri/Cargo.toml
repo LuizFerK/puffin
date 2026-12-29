@@ -35,4 +35,5 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = "1"
 postgres-protocol = "0.6"
 fallible-iterator = "0.2"
+futures-util = "0.3"
 

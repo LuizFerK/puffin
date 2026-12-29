@@ -4,6 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core"
 import type { Connection, Backup, BackupJob, PgError, RestoreMode } from "../types"
 import { connectionLabel, toConnectionParams } from "../helpers/connectionHelpers"
 import { groupBackupsByConnection } from "../helpers/backupHelpers"
+import { toAppError } from "../helpers/errorHelpers"
 
 const STORE_FILE = "backups.json"
 
@@ -83,7 +84,7 @@ async function runJob<T>(
     finish(null)
     return result
   } catch (e) {
-    finish(e as PgError)
+    finish(toAppError(e))
     return null
   }
 }

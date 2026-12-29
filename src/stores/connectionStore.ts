@@ -12,21 +12,29 @@ const loaded = ref(false)
 
 const getStore = lazyStore(STORE_FILE)
 
+// The stored ciphertext of each connection's password, so a persist only encrypts the ones that changed
+const ciphertexts = new Map<string, { plaintext: string; ciphertext: string }>()
+
+const cachedCiphertext = (conn: Connection) => {
+  const cached = ciphertexts.get(conn.id)
+  return cached && cached.plaintext === conn.password ? cached.ciphertext : undefined
+}
+
+async function encryptChanged(list: Connection[]) {
+  const changed = list.filter((conn) => conn.password && !cachedCiphertext(conn))
+  if (!changed.length) return
+  const encrypted = await invoke<string[]>("encrypt_passwords", {
+    plaintexts: changed.map((conn) => conn.password),
+  })
+  changed.forEach((conn, i) => ciphertexts.set(conn.id, { plaintext: conn.password!, ciphertext: encrypted[i] }))
+}
+
 async function persist() {
   const s = await getStore()
-
-  // Encrypt passwords before saving
-  const toSave = await Promise.all(
-    connections.value.map(async (conn) => {
-      if (conn.password) {
-        const encrypted: string = await invoke("encrypt_password", {
-          plaintext: conn.password,
-        })
-        return { ...conn, password: encrypted }
-      }
-      return { ...conn }
-    }),
-  )
+  const list = connections.value
+  for (const id of ciphertexts.keys()) if (!list.some((conn) => conn.id === id)) ciphertexts.delete(id)
+  await encryptChanged(list)
+  const toSave = list.map((conn) => (conn.password ? { ...conn, password: cachedCiphertext(conn) } : { ...conn }))
 
   await s.set("connections", toSave)
   await s.set("activeConnectionId", activeConnectionId.value)
@@ -39,7 +47,9 @@ const activeConnection = computed(() => connections.value.find((c) => c.id === a
 // Keyed by position in the saved list, so a connection keeps its color on every screen
 const connectionColors = computed(() => new Map(connections.value.map((c, i) => [c.id, connectionColor(i)])))
 
-const colorOf = (conn: Connection) => connectionColors.value.get(conn.id)!
+// Entries whose connection is gone get the dim color, so they still render
+const colorOf = (conn: Connection | null | undefined) =>
+  (conn && connectionColors.value.get(conn.id)) || "rgb(var(--pf-dim))"
 
 const groupedConnections = computed(() => {
   const groups: Record<string, Connection[]> = {}
@@ -72,30 +82,27 @@ function loadConnections() {
   }))
 }
 
+// Puts the decrypted passwords back in order; one that no longer decrypts is left empty
+function withPasswords(stored: Connection[], decrypted: (string | null)[]) {
+  const plaintexts = decrypted.values()
+  return stored.map((conn) => {
+    if (!conn.password) return conn
+    const plaintext = plaintexts.next().value ?? ""
+    if (plaintext) ciphertexts.set(conn.id, { plaintext, ciphertext: conn.password })
+    return { ...conn, password: plaintext }
+  })
+}
+
 async function readConnections() {
   const s = await getStore()
 
   const raw = await s.get<Connection[]>("connections")
   if (raw) {
-    // Decrypt passwords after loading
-    connections.value = await Promise.all(
-      raw.map(async (stored) => {
-        // Connections saved before TLS support have no ssl field
-        const conn = { ...stored, ssl: stored.ssl ?? false }
-        if (conn.password) {
-          try {
-            const decrypted: string = await invoke("decrypt_password", {
-              encrypted: conn.password,
-            })
-            return { ...conn, password: decrypted }
-          } catch {
-            // If decryption fails, leave password empty
-            return { ...conn, password: "" }
-          }
-        }
-        return conn
-      }),
-    )
+    // Connections saved before TLS support have no ssl field
+    const stored = raw.map((conn) => ({ ...conn, ssl: conn.ssl ?? false }))
+    const encrypted = stored.flatMap((conn) => (conn.password ? [conn.password] : []))
+    const decrypted = encrypted.length ? await invoke<(string | null)[]>("decrypt_passwords", { encrypted }) : []
+    connections.value = withPasswords(stored, decrypted)
   }
 
   activeConnectionId.value = (await s.get<string>("activeConnectionId")) ?? null

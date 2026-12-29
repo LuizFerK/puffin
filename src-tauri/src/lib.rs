@@ -3,22 +3,26 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use futures_util::{pin_mut, TryStreamExt};
 use postgres_native_tls::MakeTlsConnector;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_postgres::{config::SslMode, types::Type, AsyncMessage};
 
 mod console_workspace;
 mod decode;
+mod error;
 mod sessions;
+
+use error::{tls_hint, AppError};
 
 // Rows beyond this are dropped before reaching the UI
 const MAX_ROWS: usize = 500;
@@ -26,8 +30,8 @@ const MAX_ROWS: usize = 500;
 // App-specific 32-byte key (AES-256). Machine-bound, not user-facing.
 const APP_KEY: &[u8; 32] = b"puffin-db-manager-enc-key-v1!!!!";
 
-#[tauri::command]
-fn encrypt_password(plaintext: String) -> Result<String, String> {
+// Stored as base64(nonce + ciphertext)
+fn encrypt_password(plaintext: &str) -> Result<String, AppError> {
     let cipher = Aes256Gcm::new(APP_KEY.into());
 
     let mut nonce_bytes = [0u8; 12];
@@ -36,20 +40,18 @@ fn encrypt_password(plaintext: String) -> Result<String, String> {
 
     let ciphertext = cipher
         .encrypt(nonce, plaintext.as_bytes())
-        .map_err(|e| format!("Encryption failed: {}", e))?;
+        .map_err(|e| AppError::new(format!("Encryption failed: {}", e)))?;
 
-    // Store as: base64(nonce + ciphertext)
     let mut combined = nonce_bytes.to_vec();
     combined.extend_from_slice(&ciphertext);
 
     Ok(BASE64.encode(&combined))
 }
 
-#[tauri::command]
-fn decrypt_password(encrypted: String) -> Result<String, String> {
+fn decrypt_password(encrypted: &str) -> Result<String, AppError> {
     let combined = BASE64
-        .decode(&encrypted)
-        .map_err(|e| format!("Base64 decode failed: {}", e))?;
+        .decode(encrypted)
+        .map_err(|e| AppError::new(format!("Base64 decode failed: {}", e)))?;
 
     if combined.len() < 12 {
         return Err("Invalid encrypted data".into());
@@ -61,9 +63,20 @@ fn decrypt_password(encrypted: String) -> Result<String, String> {
 
     let plaintext = cipher
         .decrypt(nonce, ciphertext)
-        .map_err(|e| format!("Decryption failed: {}", e))?;
+        .map_err(|e| AppError::new(format!("Decryption failed: {}", e)))?;
 
-    String::from_utf8(plaintext).map_err(|e| format!("UTF-8 decode failed: {}", e))
+    String::from_utf8(plaintext).map_err(|e| AppError::new(format!("UTF-8 decode failed: {}", e)))
+}
+
+#[tauri::command]
+async fn encrypt_passwords(plaintexts: Vec<String>) -> Result<Vec<String>, AppError> {
+    plaintexts.iter().map(|p| encrypt_password(p)).collect()
+}
+
+// A password that no longer decrypts comes back as None, so the others still load
+#[tauri::command]
+async fn decrypt_passwords(encrypted: Vec<String>) -> Vec<Option<String>> {
+    encrypted.iter().map(|e| decrypt_password(e).ok()).collect()
 }
 
 #[derive(Deserialize, Clone, PartialEq)]
@@ -92,7 +105,21 @@ struct ResultColumn {
     name: String,
     type_name: String,
     source: Option<ColumnSource>,
-    read_only_reason: Option<String>,
+    read_only_reason: Option<ReadOnlyReason>,
+}
+
+// Why a column can't be edited; the UI owns the wording
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ReadOnlyReason {
+    UnsupportedType { type_name: String },
+    NotATableColumn,
+    GeneratedColumn,
+    // `table` is the schema-qualified name of the column's table
+    NoPrimaryKey { table: String },
+    PrimaryKeyNotInResult { table: String },
+    PrimaryKeyTypeUnsupported { table: String },
+    PrimaryKeyUnreadable { table: String },
 }
 
 #[derive(Serialize, Clone)]
@@ -187,25 +214,6 @@ fn group_tables(rows: Vec<tokio_postgres::Row>) -> Vec<TableInfo> {
     tables
 }
 
-#[derive(Serialize)]
-struct PgError {
-    detail: String,
-    hint: Option<String>,
-    // The SQLSTATE, so the UI can tell a cancelled statement from a failed one
-    #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<String>,
-}
-
-impl PgError {
-    fn new(detail: impl Into<String>) -> Self {
-        PgError {
-            detail: detail.into(),
-            hint: None,
-            code: None,
-        }
-    }
-}
-
 // A NOTICE or WARNING the server sent while running a statement, such as RAISE NOTICE output
 #[derive(Serialize)]
 struct Notice {
@@ -213,53 +221,6 @@ struct Notice {
     message: String,
     detail: Option<String>,
     hint: Option<String>,
-}
-
-fn format_pg_error(e: &tokio_postgres::Error) -> PgError {
-    if let Some(db_err) = e.as_db_error() {
-        return PgError {
-            detail: db_err.message().to_string(),
-            hint: db_err.hint().map(|s| s.to_string()),
-            code: Some(db_err.code().code().to_string()),
-        };
-    }
-    let detail = error_chain(e);
-    PgError {
-        hint: tls_hint(&detail),
-        detail,
-        code: None,
-    }
-}
-
-// tokio-postgres only names the error kind, the actual reason lives in the source chain
-fn error_chain(e: &dyn std::error::Error) -> String {
-    std::iter::successors(Some(e), |e| e.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
-}
-
-// Matches both tokio-postgres and libpq wording, so pg_dump and psql failures get the same hint
-fn tls_hint(detail: &str) -> Option<String> {
-    let detail = detail.to_lowercase();
-    if detail.contains("server does not support tls")
-        || detail.contains("server does not support ssl")
-    {
-        return Some(
-            "The server does not accept TLS connections. Enable ssl on the server or uncheck \"Require TLS\" for this connection."
-                .into(),
-        );
-    }
-    if detail.contains("tls handshake")
-        || detail.contains("ssl error")
-        || detail.contains("ssl syscall")
-    {
-        return Some(
-            "The TLS handshake with the server failed. Check the server's ssl settings, or a proxy in between that may be terminating TLS."
-                .into(),
-        );
-    }
-    None
 }
 
 struct CatalogColumn {
@@ -347,17 +308,24 @@ fn column_source(col: &tokio_postgres::Column, catalog: &[CatalogColumn]) -> Opt
         .map(|c| c.source.clone())
 }
 
+// A statement's rows with each cell decoded once, for both display and edit keys
+struct DecodedRows<'a> {
+    rows: &'a [tokio_postgres::Row],
+    kinds: &'a [Option<decode::ColumnKind>],
+    cells: &'a [Vec<decode::Cell>],
+}
+
 fn editable_table(
     table: &CatalogTable,
     sources: &[Option<ColumnSource>],
-    columns: &[tokio_postgres::Column],
-    rows: &[tokio_postgres::Row],
-) -> Result<EditableTable, String> {
+    decoded: &DecodedRows,
+) -> Result<EditableTable, ReadOnlyReason> {
+    let name = format!("{}.{}", table.schema, table.name);
     if table.primary_key.is_empty() {
-        return Err("Read-only: table has no primary key".into());
+        return Err(ReadOnlyReason::NoPrimaryKey { table: name });
     }
 
-    let key_columns = table
+    let Some(key_columns) = table
         .primary_key
         .iter()
         .map(|pk| {
@@ -367,25 +335,31 @@ fn editable_table(
             })
         })
         .collect::<Option<Vec<usize>>>()
-        .ok_or("Read-only: primary key not in result")?;
+    else {
+        return Err(ReadOnlyReason::PrimaryKeyNotInResult { table: name });
+    };
 
     if !key_columns
         .iter()
-        .all(|&i| decode::is_keyable(columns[i].type_()))
+        .all(|&i| decode::is_keyable(decoded.kinds[i].as_ref()))
     {
-        return Err("Read-only: primary key type not supported".into());
+        return Err(ReadOnlyReason::PrimaryKeyTypeUnsupported { table: name });
     }
 
-    let keys = rows
+    let Some(keys) = decoded
+        .rows
         .iter()
-        .map(|row| {
+        .zip(decoded.cells)
+        .map(|(row, cells)| {
             key_columns
                 .iter()
-                .map(|&i| decode::key_text(row, i))
+                .map(|&i| decode::key_text(row, i, decoded.kinds[i].as_ref(), &cells[i]))
                 .collect::<Option<Vec<String>>>()
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or("Read-only: primary key could not be read")?;
+    else {
+        return Err(ReadOnlyReason::PrimaryKeyUnreadable { table: name });
+    };
 
     Ok(EditableTable {
         table_oid: table.table_oid,
@@ -398,27 +372,27 @@ fn editable_table(
 
 fn read_only_reason(
     col: &tokio_postgres::Column,
+    kind: Option<&decode::ColumnKind>,
     source: Option<&ColumnSource>,
-    tables: &[(u32, Result<EditableTable, String>)],
-) -> Option<String> {
-    if !decode::is_decodable(col.type_()) {
-        return Some(format!(
-            "Read-only: unsupported type {}",
-            col.type_().name()
-        ));
+    tables: &[(u32, Result<EditableTable, ReadOnlyReason>)],
+) -> Option<ReadOnlyReason> {
+    if kind.is_none() {
+        return Some(ReadOnlyReason::UnsupportedType {
+            type_name: col.type_().name().to_string(),
+        });
     }
 
     let Some(source) = source else {
-        return Some("Read-only: not a table column".into());
+        return Some(ReadOnlyReason::NotATableColumn);
     };
     if source.generated {
-        return Some("Read-only: generated column".into());
+        return Some(ReadOnlyReason::GeneratedColumn);
     }
 
     match tables.iter().find(|(oid, _)| *oid == source.table_oid) {
         Some((_, Ok(_))) => None,
         Some((_, Err(reason))) => Some(reason.clone()),
-        None => Some("Read-only: not a table column".into()),
+        None => Some(ReadOnlyReason::NotATableColumn),
     }
 }
 
@@ -427,23 +401,24 @@ fn describe_result(
     columns: &[tokio_postgres::Column],
     catalog: &[CatalogColumn],
     catalog_tables: &[CatalogTable],
-    rows: &[tokio_postgres::Row],
+    decoded: &DecodedRows,
 ) -> (Vec<ResultColumn>, Vec<EditableTable>) {
     let sources: Vec<Option<ColumnSource>> =
         columns.iter().map(|c| column_source(c, catalog)).collect();
 
-    let tables: Vec<(u32, Result<EditableTable, String>)> = catalog_tables
+    let tables: Vec<(u32, Result<EditableTable, ReadOnlyReason>)> = catalog_tables
         .iter()
-        .map(|t| (t.table_oid, editable_table(t, &sources, columns, rows)))
+        .map(|t| (t.table_oid, editable_table(t, &sources, decoded)))
         .collect();
 
     let column_meta = columns
         .iter()
+        .zip(decoded.kinds)
         .zip(sources)
-        .map(|(col, source)| ResultColumn {
+        .map(|((col, kind), source)| ResultColumn {
             name: col.name().to_string(),
             type_name: col.type_().name().to_string(),
-            read_only_reason: read_only_reason(col, source.as_ref(), &tables),
+            read_only_reason: read_only_reason(col, kind.as_ref(), source.as_ref(), &tables),
             source,
         })
         .collect();
@@ -511,14 +486,6 @@ fn preview_update_sql(update: &RowUpdate) -> String {
     render_update_sql(update, |c, _| quote_literal(&c.value))
 }
 
-fn row_to_json(row: &tokio_postgres::Row) -> Vec<serde_json::Value> {
-    row.columns()
-        .iter()
-        .enumerate()
-        .map(|(i, _)| decode::cell_to_json(row, i))
-        .collect()
-}
-
 // Prefer falls back to plain text when the server refuses TLS, Require fails instead
 fn ssl_mode(require: bool) -> SslMode {
     if require {
@@ -538,25 +505,32 @@ fn libpq_ssl_mode(require: bool) -> &'static str {
 
 // Encrypts without verifying the certificate, the same guarantee libpq gives for prefer and require.
 // Also used to cancel queries, which opens a second connection to the server
-fn tls_connector() -> Result<MakeTlsConnector, PgError> {
-    let connector = native_tls::TlsConnector::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| PgError::new(format!("TLS initialization failed: {}", e)))?;
-    Ok(MakeTlsConnector::new(connector))
+// Built once: creating it loads the system certificate store, and it is cheap to clone
+fn tls_connector() -> Result<MakeTlsConnector, AppError> {
+    static CONNECTOR: OnceLock<Result<MakeTlsConnector, String>> = OnceLock::new();
+    CONNECTOR
+        .get_or_init(|| {
+            native_tls::TlsConnector::builder()
+                .danger_accept_invalid_certs(true)
+                .build()
+                .map(MakeTlsConnector::new)
+                .map_err(|e| e.to_string())
+        })
+        .clone()
+        .map_err(|e| AppError::new(format!("TLS initialization failed: {}", e)))
 }
 
 // Bounds the whole handshake; tokio-postgres's connect_timeout only covers the TCP connect, per address
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, PgError> {
+async fn connect(connection: ConnectionParams) -> Result<tokio_postgres::Client, AppError> {
     connect_within(connection, CONNECT_TIMEOUT, None).await
 }
 
 // A console session's connection, which also hands over what the server notices and warns about
 async fn connect_session(
     connection: ConnectionParams,
-) -> Result<(tokio_postgres::Client, UnboundedReceiver<Notice>), PgError> {
+) -> Result<(tokio_postgres::Client, UnboundedReceiver<Notice>), AppError> {
     let (sender, notices) = unbounded_channel();
     let client = connect_within(connection, CONNECT_TIMEOUT, Some(sender)).await?;
     Ok((client, notices))
@@ -566,18 +540,15 @@ async fn connect_within(
     connection: ConnectionParams,
     timeout: Duration,
     notices: Option<UnboundedSender<Notice>>,
-) -> Result<tokio_postgres::Client, PgError> {
+) -> Result<tokio_postgres::Client, AppError> {
     let target = format!("{}:{}", connection.host, connection.port);
     tokio::time::timeout(timeout, establish(connection, notices))
         .await
         .unwrap_or_else(|_| {
-            Err(PgError {
-                detail: format!("Timed out connecting to {target} after {timeout:?}"),
-                hint: Some(
-                    "Check that the server is running and reachable from this machine.".into(),
-                ),
-                code: None,
-            })
+            Err(AppError::with_hint(
+                format!("Timed out connecting to {target} after {timeout:?}"),
+                "Check that the server is running and reachable from this machine.",
+            ))
         })
 }
 
@@ -615,7 +586,7 @@ fn spawn_connection<S, T>(
 async fn establish(
     connection: ConnectionParams,
     notices: Option<UnboundedSender<Notice>>,
-) -> Result<tokio_postgres::Client, PgError> {
+) -> Result<tokio_postgres::Client, AppError> {
     // Built field by field so empty passwords and values with spaces need no escaping
     let mut config = tokio_postgres::Config::new();
     config
@@ -628,25 +599,19 @@ async fn establish(
     }
     config.ssl_mode(ssl_mode(connection.ssl));
 
-    let (client, conn) = config
-        .connect(tls_connector()?)
-        .await
-        .map_err(|e| format_pg_error(&e))?;
+    let (client, conn) = config.connect(tls_connector()?).await?;
     spawn_connection(conn, notices);
     Ok(client)
 }
 
-async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, PgError> {
+async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, AppError> {
     let start = Instant::now();
 
-    let statement = client.prepare(sql).await.map_err(|e| format_pg_error(&e))?;
+    let statement = client.prepare(sql).await?;
 
     // Commands without a result set report the rows they touched only in their command tag
     if statement.columns().is_empty() {
-        let affected = client
-            .execute(&statement, &[])
-            .await
-            .map_err(|e| format_pg_error(&e))?;
+        let affected = client.execute(&statement, &[]).await?;
         return Ok(QueryResult {
             columns: vec![],
             column_meta: vec![],
@@ -666,11 +631,10 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
     table_oids.dedup();
 
     // tokio-postgres pipelines both queries, so the catalog lookup adds no round trip
-    let (rows, (catalog, catalog_tables)) = tokio::try_join!(
-        client.query(&statement, &[]),
+    let ((rows, row_count), (catalog, catalog_tables)) = tokio::try_join!(
+        first_rows(client, &statement),
         fetch_column_sources(client, table_oids),
-    )
-    .map_err(|e| format_pg_error(&e))?;
+    )?;
 
     let elapsed_ms = start.elapsed().as_millis();
 
@@ -680,27 +644,60 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
         .map(|c| c.name().to_string())
         .collect();
 
-    // The full count, so the UI can tell when only the first MAX_ROWS are shown
-    let row_count = rows.len();
-    let rows = &rows[..row_count.min(MAX_ROWS)];
+    let kinds = decode::column_kinds(statement.columns());
+    let cells: Vec<Vec<decode::Cell>> = rows
+        .iter()
+        .map(|row| decode::decode_row(row, &kinds))
+        .collect();
+    let decoded = DecodedRows {
+        rows: &rows,
+        kinds: &kinds,
+        cells: &cells,
+    };
     let (column_meta, tables) =
-        describe_result(statement.columns(), &catalog, &catalog_tables, rows);
+        describe_result(statement.columns(), &catalog, &catalog_tables, &decoded);
 
     Ok(QueryResult {
         columns,
         column_meta,
         tables,
-        rows: rows.iter().map(row_to_json).collect(),
+        rows: cells
+            .into_iter()
+            .map(|row| decode::row_json(row, statement.columns()))
+            .collect(),
         row_count,
         elapsed_ms,
     })
+}
+
+// Keeps only the first MAX_ROWS in memory, but counts every row so the UI can tell when the rest was cut
+async fn first_rows(
+    client: &tokio_postgres::Client,
+    statement: &tokio_postgres::Statement,
+) -> Result<(Vec<tokio_postgres::Row>, usize), tokio_postgres::Error> {
+    let stream = client
+        .query_raw(
+            statement,
+            std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
+        )
+        .await?;
+    pin_mut!(stream);
+    let mut rows = Vec::new();
+    let mut count = 0;
+    while let Some(row) = stream.try_next().await? {
+        if rows.len() < MAX_ROWS {
+            rows.push(row);
+        }
+        count += 1;
+    }
+    Ok((rows, count))
 }
 
 // Runs inside a transaction or savepoint the caller opens, which rolls back every update on error
 async fn update_rows(
     client: &tokio_postgres::Client,
     edits: &[RowUpdate],
-) -> Result<Vec<Vec<serde_json::Value>>, PgError> {
+) -> Result<Vec<Vec<serde_json::Value>>, AppError> {
     let mut updated = Vec::with_capacity(edits.len());
     for edit in edits {
         // Typed params skip the implicit prepare round trip; every value is sent as text
@@ -716,25 +713,22 @@ async fn update_rows(
             })
             .collect();
 
-        let rows = client
-            .query_typed(&build_update_sql(edit), &params)
-            .await
-            .map_err(|e| format_pg_error(&e))?;
+        let rows = client.query_typed(&build_update_sql(edit), &params).await?;
 
         if rows.len() != 1 {
-            return Err(PgError {
-                detail: format!(
+            return Err(AppError::with_hint(
+                format!(
                     "Expected to update 1 row in {}.{}, but matched {}",
                     edit.schema,
                     edit.table,
                     rows.len()
                 ),
-                hint: Some("The row may have been changed or deleted. Re-run the query.".into()),
-                code: None,
-            });
+                "The row may have been changed or deleted. Re-run the query.",
+            ));
         }
 
-        updated.push(row_to_json(&rows[0]));
+        let kinds = decode::column_kinds(rows[0].columns());
+        updated.push(decode::row_to_json(&rows[0], &kinds));
     }
 
     Ok(updated)
@@ -745,10 +739,7 @@ fn preview_cell_edits(edits: Vec<RowUpdate>) -> Vec<String> {
     edits.iter().map(preview_update_sql).collect()
 }
 
-#[tauri::command]
-async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, PgError> {
-    let client = connect(connection).await?;
-
+async fn read_schema(client: &tokio_postgres::Client) -> Result<SchemaInfo, AppError> {
     // pg_catalog instead of information_schema so materialized views are included
     let sql = "
         SELECT n.nspname AS schema,
@@ -771,8 +762,7 @@ async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, PgErro
     let (rows, path_row) = tokio::try_join!(
         client.query(sql, &[]),
         client.query_one("SELECT current_schemas(false)::text[] AS path", &[]),
-    )
-    .map_err(|e| format_pg_error(&e))?;
+    )?;
 
     Ok(SchemaInfo {
         tables: group_tables(rows),
@@ -780,10 +770,8 @@ async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, PgErro
     })
 }
 
-// Databases on the connection's server that it can switch to
-#[tauri::command]
-async fn list_databases(connection: ConnectionParams) -> Result<Vec<String>, PgError> {
-    let client = connect(connection).await?;
+// Databases on the connection's server that it can switch to; the same from any database on it
+async fn read_databases(client: &tokio_postgres::Client) -> Result<Vec<String>, AppError> {
     let rows = client
         .query(
             "SELECT datname FROM pg_database
@@ -791,9 +779,32 @@ async fn list_databases(connection: ConnectionParams) -> Result<Vec<String>, PgE
              ORDER BY datname",
             &[],
         )
-        .await
-        .map_err(|e| format_pg_error(&e))?;
+        .await?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
+#[tauri::command]
+async fn fetch_schema(connection: ConnectionParams) -> Result<SchemaInfo, AppError> {
+    read_schema(&connect(connection).await?).await
+}
+
+#[tauri::command]
+async fn list_databases(connection: ConnectionParams) -> Result<Vec<String>, AppError> {
+    read_databases(&connect(connection).await?).await
+}
+
+#[derive(Serialize)]
+struct Catalog {
+    schema: SchemaInfo,
+    databases: Vec<String>,
+}
+
+// Both over one connection, for a console tab that needs both
+#[tauri::command]
+async fn fetch_catalog(connection: ConnectionParams) -> Result<Catalog, AppError> {
+    let client = connect(connection).await?;
+    let (schema, databases) = tokio::try_join!(read_schema(&client), read_databases(&client))?;
+    Ok(Catalog { schema, databases })
 }
 
 // --- Backups ---
@@ -906,17 +917,14 @@ fn pg_command(bin: &str, connection: &ConnectionParams) -> Command {
     cmd
 }
 
-fn spawn_error(bin: &str, e: std::io::Error) -> PgError {
+fn spawn_error(bin: &str, e: std::io::Error) -> AppError {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return PgError {
-            detail: format!("{} was not found", bin),
-            hint: Some(
-                "Install the PostgreSQL client tools and make sure they are on PATH.".into(),
-            ),
-            code: None,
-        };
+        return AppError::with_hint(
+            format!("{} was not found", bin),
+            "Install the PostgreSQL client tools and make sure they are on PATH.",
+        );
     }
-    PgError::new(format!("Failed to start {}: {}", bin, e))
+    AppError::new(format!("Failed to start {}: {}", bin, e))
 }
 
 // Error lines say what went wrong; the rest of the tail is only context
@@ -955,17 +963,17 @@ async fn forward_stderr(stderr: ChildStderr, on_log: &Channel<String>) -> VecDeq
     tail
 }
 
-async fn wait_child(bin: &str, mut child: Child, tail: VecDeque<String>) -> Result<(), PgError> {
+async fn wait_child(bin: &str, mut child: Child, tail: VecDeque<String>) -> Result<(), AppError> {
     let status = child
         .wait()
         .await
-        .map_err(|e| PgError::new(format!("{} failed: {}", bin, e)))?;
+        .map_err(|e| AppError::new(format!("{} failed: {}", bin, e)))?;
     if status.success() {
         return Ok(());
     }
     let detail = failure_detail(&tail);
     let hint = tls_hint(&detail).unwrap_or_else(|| format!("{} exited with {}", bin, status));
-    Err(PgError {
+    Err(AppError {
         detail,
         hint: Some(hint),
         code: None,
@@ -976,7 +984,7 @@ async fn run_streaming(
     bin: &str,
     mut cmd: Command,
     on_log: &Channel<String>,
-) -> Result<(), PgError> {
+) -> Result<(), AppError> {
     let mut child = cmd.spawn().map_err(|e| spawn_error(bin, e))?;
     let tail = forward_stderr(child.stderr.take().expect("stderr is piped"), on_log).await;
     wait_child(bin, child, tail).await
@@ -1003,7 +1011,7 @@ async fn restore_through_psql(
     mode: RestoreMode,
     path: &str,
     on_log: &Channel<String>,
-) -> Result<(), PgError> {
+) -> Result<(), AppError> {
     let mut restore_cmd = pg_command("pg_restore", connection);
     restore_cmd
         .args(script_restore_args(mode, path))
@@ -1032,31 +1040,28 @@ async fn restore_through_psql(
     wait_child("pg_restore", restore, restore_tail).await
 }
 
-async fn server_version_num(connection: &ConnectionParams) -> Result<i32, PgError> {
+async fn server_version_num(connection: &ConnectionParams) -> Result<i32, AppError> {
     let client = connect(connection.clone()).await?;
-    let row = client
-        .query_one("SHOW server_version_num", &[])
-        .await
-        .map_err(|e| format_pg_error(&e))?;
+    let row = client.query_one("SHOW server_version_num", &[]).await?;
     row.get::<_, String>(0)
         .parse()
-        .map_err(|_| PgError::new("Could not read the server version"))
+        .map_err(|_| AppError::new("Could not read the server version"))
 }
 
-async fn backups_dir(app: &AppHandle) -> Result<PathBuf, PgError> {
+async fn backups_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     let dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| PgError::new(e.to_string()))?
+        .map_err(|e| AppError::new(e.to_string()))?
         .join("backups");
     tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|e| PgError::new(format!("Could not create {}: {}", dir.display(), e)))?;
+        .map_err(|e| AppError::new(format!("Could not create {}: {}", dir.display(), e)))?;
     Ok(dir)
 }
 
 #[tauri::command]
-async fn get_backups_dir(app: AppHandle) -> Result<String, PgError> {
+async fn get_backups_dir(app: AppHandle) -> Result<String, AppError> {
     Ok(backups_dir(&app).await?.to_string_lossy().into_owned())
 }
 
@@ -1065,7 +1070,7 @@ async fn create_backup(
     app: AppHandle,
     connection: ConnectionParams,
     on_log: Channel<String>,
-) -> Result<BackupFile, PgError> {
+) -> Result<BackupFile, AppError> {
     let path = backups_dir(&app)
         .await?
         .join(backup_file_name(&connection.database));
@@ -1095,7 +1100,7 @@ async fn create_backup(
 async fn recreate_database(
     connection: &ConnectionParams,
     on_log: &Channel<String>,
-) -> Result<(), PgError> {
+) -> Result<(), AppError> {
     let maintenance_db = if connection.database == "postgres" {
         "template1"
     } else {
@@ -1113,10 +1118,7 @@ async fn recreate_database(
         format!("CREATE DATABASE {}", name),
     ] {
         let _ = on_log.send(format!("puffin: {}", sql));
-        client
-            .batch_execute(&sql)
-            .await
-            .map_err(|e| format_pg_error(&e))?;
+        client.batch_execute(&sql).await?;
     }
     Ok(())
 }
@@ -1127,17 +1129,16 @@ async fn restore_backup(
     path: String,
     mode: RestoreMode,
     on_log: Channel<String>,
-) -> Result<(), PgError> {
+) -> Result<(), AppError> {
     let is_file = tokio::fs::metadata(&path)
         .await
         .map(|m| m.is_file())
         .unwrap_or(false);
     if !is_file {
-        return Err(PgError {
-            detail: format!("Backup file not found: {}", path),
-            hint: Some("It may have been moved or deleted outside Puffin.".into()),
-            code: None,
-        });
+        return Err(AppError::with_hint(
+            format!("Backup file not found: {}", path),
+            "It may have been moved or deleted outside Puffin.",
+        ));
     }
 
     if mode == RestoreMode::Recreate {
@@ -1159,9 +1160,9 @@ async fn restore_backup(
 }
 
 #[tauri::command]
-async fn delete_backup(path: String) -> Result<(), PgError> {
+async fn delete_backup(path: String) -> Result<(), AppError> {
     match tokio::fs::remove_file(&path).await {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(PgError::new(e.to_string())),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AppError::new(e.to_string())),
         _ => Ok(()),
     }
 }
@@ -1173,8 +1174,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(sessions::Sessions::default())
         .invoke_handler(tauri::generate_handler![
-            encrypt_password,
-            decrypt_password,
+            encrypt_passwords,
+            decrypt_passwords,
             sessions::execute_query,
             sessions::apply_cell_edits,
             sessions::explain_analyze,
@@ -1184,6 +1185,7 @@ pub fn run() {
             sessions::close_session,
             preview_cell_edits,
             fetch_schema,
+            fetch_catalog,
             get_backups_dir,
             create_backup,
             restore_backup,
@@ -1232,13 +1234,70 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn passwords_round_trip_with_a_fresh_nonce_each_time() {
+        let encrypted = encrypt_passwords(vec!["s3cret".into(), "s3cret".into(), "".into()])
+            .await
+            .unwrap();
+        assert_ne!(encrypted[0], encrypted[1]);
+        let mut stored = encrypted.clone();
+        stored.push("not base64!".into());
+        assert_eq!(
+            decrypt_passwords(stored).await,
+            [
+                Some("s3cret".into()),
+                Some("s3cret".into()),
+                Some("".into()),
+                None
+            ]
+        );
+    }
+
     #[test]
-    fn passwords_round_trip_with_a_fresh_nonce_each_time() {
-        let first = encrypt_password("s3cret".into()).unwrap();
-        let second = encrypt_password("s3cret".into()).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(decrypt_password(first).unwrap(), "s3cret");
-        assert_eq!(decrypt_password(second).unwrap(), "s3cret");
+    fn read_only_reasons_serialize_as_tagged_data() {
+        let cases = [
+            (
+                ReadOnlyReason::UnsupportedType {
+                    type_name: "tsvector".into(),
+                },
+                serde_json::json!({ "kind": "unsupported_type", "type_name": "tsvector" }),
+            ),
+            (
+                ReadOnlyReason::NotATableColumn,
+                serde_json::json!({ "kind": "not_a_table_column" }),
+            ),
+            (
+                ReadOnlyReason::GeneratedColumn,
+                serde_json::json!({ "kind": "generated_column" }),
+            ),
+            (
+                ReadOnlyReason::NoPrimaryKey {
+                    table: "public.logs".into(),
+                },
+                serde_json::json!({ "kind": "no_primary_key", "table": "public.logs" }),
+            ),
+            (
+                ReadOnlyReason::PrimaryKeyNotInResult {
+                    table: "public.users".into(),
+                },
+                serde_json::json!({ "kind": "primary_key_not_in_result", "table": "public.users" }),
+            ),
+            (
+                ReadOnlyReason::PrimaryKeyTypeUnsupported {
+                    table: "public.users".into(),
+                },
+                serde_json::json!({ "kind": "primary_key_type_unsupported", "table": "public.users" }),
+            ),
+            (
+                ReadOnlyReason::PrimaryKeyUnreadable {
+                    table: "public.users".into(),
+                },
+                serde_json::json!({ "kind": "primary_key_unreadable", "table": "public.users" }),
+            ),
+        ];
+        for (reason, expected) in cases {
+            assert_eq!(serde_json::to_value(&reason).unwrap(), expected);
+        }
     }
 
     #[test]
@@ -1346,66 +1405,5 @@ mod tests {
         assert_eq!(ssl_mode(false), SslMode::Prefer);
         assert_eq!(libpq_ssl_mode(true), "require");
         assert_eq!(libpq_ssl_mode(false), "prefer");
-    }
-
-    #[test]
-    fn tls_hint_explains_a_server_without_tls() {
-        let tokio_postgres = "error performing TLS handshake: server does not support TLS";
-        let libpq = "pg_dump: error: connection to server at \"db\" (10.0.0.1), port 5432 failed: server does not support SSL, but SSL was required";
-        for detail in [tokio_postgres, libpq] {
-            assert!(
-                tls_hint(detail)
-                    .unwrap()
-                    .contains("uncheck \"Require TLS\""),
-                "{detail}"
-            );
-        }
-    }
-
-    #[test]
-    fn tls_hint_explains_a_failed_handshake() {
-        let tokio_postgres = "error performing TLS handshake: unexpected EOF";
-        let libpq =
-            "psql: error: connection to server at \"db\" failed: SSL error: wrong version number";
-        for detail in [tokio_postgres, libpq] {
-            assert!(tls_hint(detail).unwrap().contains("handshake"), "{detail}");
-        }
-    }
-
-    #[test]
-    fn tls_hint_ignores_unrelated_errors() {
-        assert_eq!(
-            tls_hint("error connecting to server: Connection refused (os error 111)"),
-            None
-        );
-        assert_eq!(
-            tls_hint("password authentication failed for user \"admin\""),
-            None
-        );
-    }
-
-    #[derive(Debug)]
-    struct Chained(&'static str, Option<Box<Chained>>);
-
-    impl std::fmt::Display for Chained {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(self.0)
-        }
-    }
-
-    impl std::error::Error for Chained {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            self.1.as_deref().map(|e| e as _)
-        }
-    }
-
-    #[test]
-    fn error_chain_includes_every_cause() {
-        let cause = Chained("server does not support TLS", None);
-        let error = Chained("error performing TLS handshake", Some(Box::new(cause)));
-        assert_eq!(
-            error_chain(&error),
-            "error performing TLS handshake: server does not support TLS"
-        );
     }
 }

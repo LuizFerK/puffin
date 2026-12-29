@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::error::Error;
 use std::fmt::Write;
 use tokio_postgres::types::{FromSql, Kind, Type};
-use tokio_postgres::Row;
+use tokio_postgres::{Column, Row};
 use uuid::Uuid;
 
 type DecodeResult<T> = Result<T, Box<dyn Error + Sync + Send>>;
@@ -24,7 +24,7 @@ impl<'a> FromSql<'a> for Raw<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Scalar {
+pub enum Scalar {
     Bool,
     Int2,
     Int4,
@@ -45,7 +45,7 @@ enum Scalar {
     Bytea,
 }
 
-enum ColumnKind {
+pub enum ColumnKind {
     Scalar(Scalar),
     Array(Scalar, Type),
 }
@@ -85,17 +85,18 @@ fn column_kind(ty: &Type) -> Option<ColumnKind> {
     }
 }
 
-pub fn is_decodable(ty: &Type) -> bool {
-    column_kind(ty).is_some()
+/// Worked out once per statement, so decoding a cell doesn't inspect its type again
+pub fn column_kinds(columns: &[Column]) -> Vec<Option<ColumnKind>> {
+    columns.iter().map(|c| column_kind(c.type_())).collect()
 }
 
 /// Arrays can't identify a row reliably, so only scalars may be part of an edit key
-pub fn is_keyable(ty: &Type) -> bool {
-    matches!(column_kind(ty), Some(ColumnKind::Scalar(_)))
+pub fn is_keyable(kind: Option<&ColumnKind>) -> bool {
+    matches!(kind, Some(ColumnKind::Scalar(_)))
 }
 
 fn format_naive_datetime(v: &NaiveDateTime) -> String {
-    if v.nanosecond() % 1_000_000_000 != 0 {
+    if !v.nanosecond().is_multiple_of(1_000_000_000) {
         v.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
     } else {
         v.format("%Y-%m-%d %H:%M:%S").to_string()
@@ -103,7 +104,7 @@ fn format_naive_datetime(v: &NaiveDateTime) -> String {
 }
 
 fn format_datetime_utc(v: &DateTime<Utc>) -> String {
-    if v.nanosecond() % 1_000_000_000 != 0 {
+    if !v.nanosecond().is_multiple_of(1_000_000_000) {
         v.format("%Y-%m-%d %H:%M:%S%.3f %Z").to_string()
     } else {
         v.format("%Y-%m-%d %H:%M:%S %Z").to_string()
@@ -291,56 +292,80 @@ fn decode_array(kind: Scalar, elem: &Type, raw: &[u8]) -> DecodeResult<Value> {
     Ok(nest(&values, &dims))
 }
 
-fn raw_cell<'a>(row: &'a Row, idx: usize) -> DecodeResult<Option<&'a [u8]>> {
+fn raw_cell(row: &Row, idx: usize) -> DecodeResult<Option<&[u8]>> {
     Ok(row.try_get::<_, Option<Raw>>(idx)?.map(|r| r.0))
 }
 
-fn decode_cell(row: &Row, idx: usize) -> DecodeResult<Value> {
-    let ty = row.columns()[idx].type_();
+/// A decoded cell: `None` is SQL NULL, an error an undecodable value
+pub type Cell = DecodeResult<Option<Value>>;
+
+fn decode_cell(row: &Row, idx: usize, kind: Option<&ColumnKind>) -> Cell {
     let Some(raw) = raw_cell(row, idx)? else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
 
-    match column_kind(ty) {
-        Some(ColumnKind::Scalar(kind)) => decode_scalar(kind, ty, raw),
-        Some(ColumnKind::Array(kind, elem)) => decode_array(kind, &elem, raw),
+    match kind {
+        Some(ColumnKind::Scalar(scalar)) => {
+            decode_scalar(*scalar, row.columns()[idx].type_(), raw).map(Some)
+        }
+        Some(ColumnKind::Array(scalar, elem)) => decode_array(*scalar, elem, raw).map(Some),
         None => Err("unsupported type".into()),
     }
 }
 
-/// Display value of a cell; undecodable types become a placeholder and their column is read-only
-pub fn cell_to_json(row: &Row, idx: usize) -> Value {
-    decode_cell(row, idx).unwrap_or_else(|_| {
-        Value::String(format!(
-            "<unsupported: {}>",
-            row.columns()[idx].type_().name()
-        ))
-    })
+pub fn decode_row(row: &Row, kinds: &[Option<ColumnKind>]) -> Vec<Cell> {
+    kinds
+        .iter()
+        .enumerate()
+        .map(|(idx, kind)| decode_cell(row, idx, kind.as_ref()))
+        .collect()
 }
 
-fn exact_text(kind: Scalar, ty: &Type, raw: &[u8]) -> DecodeResult<String> {
-    Ok(match kind {
-        Scalar::Timestamp => NaiveDateTime::from_sql(ty, raw)?
-            .format("%Y-%m-%d %H:%M:%S%.f")
-            .to_string(),
+/// Display values of a row; undecodable types become a placeholder and their column is read-only
+pub fn row_json(cells: Vec<Cell>, columns: &[Column]) -> Vec<Value> {
+    cells
+        .into_iter()
+        .zip(columns)
+        .map(|(cell, col)| match cell {
+            Ok(value) => value.unwrap_or(Value::Null),
+            Err(_) => Value::String(format!("<unsupported: {}>", col.type_().name())),
+        })
+        .collect()
+}
+
+pub fn row_to_json(row: &Row, kinds: &[Option<ColumnKind>]) -> Vec<Value> {
+    row_json(decode_row(row, kinds), row.columns())
+}
+
+// Timestamp display values drop precision, so key text decodes them again in full
+fn exact_timestamp(scalar: Scalar, ty: &Type, raw: &[u8]) -> DecodeResult<String> {
+    Ok(match scalar {
         Scalar::Timestamptz => DateTime::<Utc>::from_sql(ty, raw)?
             .format("%Y-%m-%d %H:%M:%S%.f+00")
             .to_string(),
-        _ => match decode_scalar(kind, ty, raw)? {
-            Value::String(s) => s,
-            other => other.to_string(),
-        },
+        _ => NaiveDateTime::from_sql(ty, raw)?
+            .format("%Y-%m-%d %H:%M:%S%.f")
+            .to_string(),
     })
 }
 
-/// Lossless Postgres input text of a key cell, sent back verbatim to identify the row
-pub fn key_text(row: &Row, idx: usize) -> Option<String> {
-    let ty = row.columns()[idx].type_();
-    let Some(ColumnKind::Scalar(kind)) = column_kind(ty) else {
+/// Lossless Postgres input text of a key cell, sent back verbatim to identify the row.
+/// Reuses the cell's decoded display value, which is already exact for every other type.
+pub fn key_text(row: &Row, idx: usize, kind: Option<&ColumnKind>, cell: &Cell) -> Option<String> {
+    let Some(ColumnKind::Scalar(scalar)) = kind else {
         return None;
     };
-    let raw = raw_cell(row, idx).ok()??;
-    exact_text(kind, ty, raw).ok()
+    let Ok(Some(value)) = cell else {
+        return None;
+    };
+    match (scalar, value) {
+        (Scalar::Timestamp | Scalar::Timestamptz, _) => {
+            let raw = raw_cell(row, idx).ok()??;
+            exact_timestamp(*scalar, row.columns()[idx].type_(), raw).ok()
+        }
+        (_, Value::String(s)) => Some(s.clone()),
+        (_, other) => Some(other.to_string()),
+    }
 }
 
 #[cfg(test)]

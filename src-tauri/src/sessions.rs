@@ -12,8 +12,8 @@ use tokio::sync::{mpsc::UnboundedReceiver, Mutex as AsyncMutex, MutexGuard, Noti
 use tokio_postgres::{error::SqlState, CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::{
-    connect_session, format_pg_error, run_query, tls_connector, update_rows, ConnectionParams,
-    Notice, PgError, QueryResult, RowUpdate,
+    connect_session, run_query, tls_connector, update_rows, AppError, ConnectionParams, Notice,
+    QueryResult, RowUpdate,
 };
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -66,13 +66,13 @@ impl Sessions {
 #[derive(Serialize)]
 pub(crate) struct SessionError {
     #[serde(flatten)]
-    error: PgError,
+    error: AppError,
     transaction: TxStatus,
     notices: Vec<Notice>,
 }
 
 impl SessionError {
-    fn new(error: PgError, transaction: TxStatus) -> Self {
+    fn new(error: AppError, transaction: TxStatus) -> Self {
         SessionError {
             error,
             transaction,
@@ -80,7 +80,7 @@ impl SessionError {
         }
     }
 
-    fn settled(error: PgError, settled: Settled) -> Self {
+    fn settled(error: AppError, settled: Settled) -> Self {
         SessionError {
             error,
             transaction: settled.transaction,
@@ -108,12 +108,10 @@ impl Settled {
 
 fn lost_transaction() -> SessionError {
     SessionError::new(
-        PgError {
-            detail: "The connection was lost, so the server rolled back the open transaction"
-                .into(),
-            hint: Some("Run the transaction again from its BEGIN.".into()),
-            code: None,
-        },
+        AppError::with_hint(
+            "The connection was lost, so the server rolled back the open transaction",
+            "Run the transaction again from its BEGIN.",
+        ),
         TxStatus::Idle,
     )
 }
@@ -137,7 +135,7 @@ async fn open<'a>(
             // The UI ends transactions before switching targets; this guards against a stale tab
             if session.status != TxStatus::Idle {
                 return Err(SessionError::new(
-                    PgError::new("This tab still has an open transaction on another connection"),
+                    AppError::new("This tab still has an open transaction on another connection"),
                     session.status,
                 ));
             }
@@ -153,9 +151,9 @@ async fn open<'a>(
                 connected.map_err(|e| SessionError::new(e, TxStatus::Idle))?
             }
             () = aborted => {
-                let error = PgError {
+                let error = AppError {
                     code: Some(SqlState::QUERY_CANCELED.code().into()),
-                    ..PgError::new("Connecting was cancelled")
+                    ..AppError::new("Connecting was cancelled")
                 };
                 return Err(SessionError::new(error, TxStatus::Idle));
             }
@@ -323,7 +321,7 @@ async fn apply(
         ),
         TxStatus::Failed => {
             return Err(SessionError::new(
-                PgError::new(
+                AppError::new(
                     "The open transaction has failed. Roll it back before applying edits.",
                 ),
                 TxStatus::Failed,
@@ -334,12 +332,12 @@ async fn apply(
     let client = &session.client;
     let rows = match client.batch_execute(&begin).await {
         Ok(()) => update_rows(client, edits).await,
-        Err(e) => Err(format_pg_error(&e)),
+        Err(e) => Err(e.into()),
     };
     let ended = client
         .batch_execute(if rows.is_ok() { &end } else { &undo })
         .await
-        .map_err(|e| format_pg_error(&e));
+        .map_err(AppError::from);
     let settled = settle(&mut guard).await?;
     match (rows, ended) {
         (Ok(rows), Ok(())) => Ok(AppliedEdits { rows, settled }),
@@ -381,7 +379,7 @@ async fn explain(
             ),
             ),
             TxStatus::Failed => return Err(SessionError::new(
-                PgError::new(
+                AppError::new(
                     "The open transaction has failed. Roll it back before running EXPLAIN ANALYZE.",
                 ),
                 TxStatus::Failed,
@@ -391,12 +389,9 @@ async fn explain(
     let client = &session.client;
     let result = match client.batch_execute(&begin).await {
         Ok(()) => run_query(client, sql).await,
-        Err(e) => Err(format_pg_error(&e)),
+        Err(e) => Err(e.into()),
     };
-    let undone = client
-        .batch_execute(&undo)
-        .await
-        .map_err(|e| format_pg_error(&e));
+    let undone = client.batch_execute(&undo).await.map_err(AppError::from);
     let settled = settle(&mut guard).await?;
     match (result, undone) {
         (Ok(result), Ok(())) => Ok(ExecuteResult { result, settled }),
@@ -421,7 +416,7 @@ async fn begin(slot: &Slot, connection: &ConnectionParams) -> Result<Settled, Se
         .client
         .batch_execute("BEGIN")
         .await
-        .map_err(|e| format_pg_error(&e));
+        .map_err(AppError::from);
     let settled = settle(&mut guard).await?;
     match begun {
         Ok(()) => Ok(settled),
@@ -449,7 +444,7 @@ async fn end(slot: &Slot, commit: bool) -> Result<Settled, SessionError> {
     // PostgreSQL turns COMMIT of a failed block into a silent ROLLBACK
     if commit && session.status == TxStatus::Failed {
         return Err(SessionError::new(
-            PgError::new("The transaction has failed and can only be rolled back"),
+            AppError::new("The transaction has failed and can only be rolled back"),
             TxStatus::Failed,
         ));
     }
@@ -457,7 +452,7 @@ async fn end(slot: &Slot, commit: bool) -> Result<Settled, SessionError> {
         .client
         .batch_execute(if commit { "COMMIT" } else { "ROLLBACK" })
         .await
-        .map_err(|e| format_pg_error(&e));
+        .map_err(AppError::from);
     let settled = settle(&mut guard).await?;
     match ended {
         Ok(()) => Ok(settled),
@@ -469,14 +464,14 @@ async fn end(slot: &Slot, commit: bool) -> Result<Settled, SessionError> {
 pub(crate) async fn cancel_query(
     sessions: State<'_, Sessions>,
     session_id: String,
-) -> Result<(), PgError> {
+) -> Result<(), AppError> {
     match sessions.existing(&session_id) {
         Some(slot) => cancel(&slot).await,
         None => Ok(()),
     }
 }
 
-async fn cancel(slot: &Slot) -> Result<(), PgError> {
+async fn cancel(slot: &Slot) -> Result<(), AppError> {
     // Only reaches a connection attempt in progress; it stores no permit for later ones
     slot.abort_connect.notify_waiters();
     let token = slot.cancel.lock().unwrap().clone();
@@ -488,15 +483,16 @@ async fn cancel(slot: &Slot) -> Result<(), PgError> {
     } else {
         token.cancel_query(NoTls).await
     };
-    cancelled.map_err(|e| format_pg_error(&e))
+    cancelled.map_err(AppError::from)
 }
 
-// Dropping the connection makes the server roll back whatever transaction it had open
+// Dropping the connection makes the server roll back whatever transaction it had open.
+// It can't fail, but an async command that borrows State must return a Result.
 #[tauri::command]
 pub(crate) async fn close_session(
     sessions: State<'_, Sessions>,
     session_id: String,
-) -> Result<(), ()> {
+) -> Result<(), AppError> {
     let slot = sessions.0.lock().unwrap().remove(&session_id);
     if let Some(slot) = slot {
         slot.session.lock().await.take();

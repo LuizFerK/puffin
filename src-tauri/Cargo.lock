@@ -3238,6 +3238,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "fallible-iterator",
+ "futures-util",
  "native-tls",
  "postgres-native-tls",
  "postgres-protocol",

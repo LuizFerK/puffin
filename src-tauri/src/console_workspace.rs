@@ -8,6 +8,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
+use crate::AppError;
+
 const WORKSPACE: &str = "console-tabs.json";
 
 #[derive(Serialize)]
@@ -17,17 +19,20 @@ pub(crate) struct LoadedWorkspace {
     legacy_query: String,
 }
 
-fn read_json(path: &Path) -> Result<Option<Value>, String> {
+fn read_json(path: &Path) -> Result<Option<Value>, AppError> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
-            .map_err(|e| format!("Could not read {}: {e}", path.display())),
+            .map_err(|e| AppError::new(format!("Could not read {}: {e}", path.display()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+        Err(e) => Err(AppError::new(format!(
+            "Could not read {}: {e}",
+            path.display()
+        ))),
     }
 }
 
-fn load_workspace(dir: &Path) -> Result<LoadedWorkspace, String> {
+fn load_workspace(dir: &Path) -> Result<LoadedWorkspace, AppError> {
     let workspace = read_json(&dir.join(WORKSPACE))?;
     let mut legacy_query = String::new();
     if workspace.is_none() {
@@ -78,20 +83,20 @@ fn save_workspace(dir: &Path, workspace: &Value) -> io::Result<()> {
 }
 
 #[tauri::command]
-pub(crate) async fn load_console_workspace(app: AppHandle) -> Result<LoadedWorkspace, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || load_workspace(&dir))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn load_console_workspace(app: AppHandle) -> Result<LoadedWorkspace, AppError> {
+    let dir = app.path().app_data_dir()?;
+    tokio::task::spawn_blocking(move || load_workspace(&dir)).await?
 }
 
 #[tauri::command]
-pub(crate) async fn save_console_workspace(app: AppHandle, workspace: Value) -> Result<(), String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+pub(crate) async fn save_console_workspace(
+    app: AppHandle,
+    workspace: Value,
+) -> Result<(), AppError> {
+    let dir = app.path().app_data_dir()?;
     tokio::task::spawn_blocking(move || save_workspace(&dir, &workspace))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("Could not save {WORKSPACE}: {e}"))
+        .await?
+        .map_err(|e| AppError::new(format!("Could not save {WORKSPACE}: {e}")))
 }
 
 // Moves an unreadable workspace out of the way, keeping it next to the new one, so the console can start over
@@ -102,12 +107,11 @@ fn set_aside_workspace(dir: &Path) -> io::Result<String> {
 }
 
 #[tauri::command]
-pub(crate) async fn set_aside_console_workspace(app: AppHandle) -> Result<String, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+pub(crate) async fn set_aside_console_workspace(app: AppHandle) -> Result<String, AppError> {
+    let dir = app.path().app_data_dir()?;
     tokio::task::spawn_blocking(move || set_aside_workspace(&dir))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("Could not move {WORKSPACE} aside: {e}"))
+        .await?
+        .map_err(|e| AppError::new(format!("Could not move {WORKSPACE} aside: {e}")))
 }
 
 #[cfg(test)]

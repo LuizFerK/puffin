@@ -50,11 +50,22 @@ export interface ColumnSource {
   generated: boolean
 }
 
+// Why the backend found a column not editable; readOnlyMessage words it
+export type ReadOnlyReason =
+  | { kind: "unsupported_type"; type_name: string }
+  | { kind: "not_a_table_column" }
+  | { kind: "generated_column" }
+  // `table` is schema-qualified
+  | { kind: "no_primary_key"; table: string }
+  | { kind: "primary_key_not_in_result"; table: string }
+  | { kind: "primary_key_type_unsupported"; table: string }
+  | { kind: "primary_key_unreadable"; table: string }
+
 export interface ResultColumn {
   name: string
   type_name: string
   source: ColumnSource | null
-  read_only_reason: string | null
+  read_only_reason: ReadOnlyReason | null
 }
 
 export interface EditableTable {
@@ -87,12 +98,15 @@ export interface RowUpdate {
   set: ColumnValue[]
 }
 
-export interface PgError {
+// The error every backend command rejects with
+export interface AppError {
   detail: string
   hint: string | null
   // SQLSTATE, when the server reported the error
   code?: string
 }
+
+export type PgError = AppError
 
 // A NOTICE or WARNING the server sent while running a statement
 export interface Notice {
@@ -128,6 +142,12 @@ export interface TableInfo {
 export interface DatabaseSchema {
   tables: TableInfo[]
   search_path: string[]
+}
+
+// A schema and the server's databases, read over one connection
+export interface Catalog {
+  schema: DatabaseSchema
+  databases: string[]
 }
 
 export type RestoreMode = "replace" | "recreate"
