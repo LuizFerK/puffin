@@ -3,12 +3,16 @@ import { invoke } from "@tauri-apps/api/core"
 import { useConnectionStore } from "./connectionStore"
 import { useQueryStore } from "./queryStore"
 import { connectionLabel, toConnectionParams, type ConnectionParams } from "../helpers/connectionHelpers"
+import { connectionByLabel } from "../helpers/historyHelpers"
+import { plural } from "../helpers/stringHelpers"
 import { useResultEdits } from "../composables/useResultEdits"
 import { isCancelled, useConsoleOutput, type NewOutputEntry } from "../composables/useConsoleOutput"
 import { changesSchema, statementCommand } from "../sql/completion"
 import { analyzedStatement, explainStatement, rewriteExplain } from "../sql/explain/rewrite"
 import { useSettingsStore } from "./settingsStore"
-import type { Connection, DatabaseSchema, PgError, QueryResult, QueryRun, Settled, TxStatus } from "../types"
+import { toAppError } from "../helpers/errorHelpers"
+import { readOnlyMessage } from "../helpers/readOnlyHelpers"
+import type { Catalog, Connection, DatabaseSchema, PgError, QueryResult, QueryRun, Settled, TxStatus } from "../types"
 
 interface Draft {
   id: string
@@ -68,25 +72,32 @@ const { addHistoryQuery } = useQueryStore()
 
 const connectionExists = (id: string) => connections.value.some((conn) => conn.id === id)
 
-// Caches a catalog command's result per key, dropping entries once their connection is removed.
+// Caches a catalog request's result per key, dropping entries once their connection is removed.
 // Connections are never edited in place and their ids are never reused, so ids are enough to key them.
-function catalogCache<T>(command: string) {
+function catalogCache<T>(name: string) {
   const entries = shallowReactive(new Map<string, { connectionId: string; value: T }>())
   const requests = new Map<string, symbol>()
 
-  async function fetch(connectionId: string, key: string, params: ConnectionParams, refresh = false) {
-    if (!refresh && (entries.has(key) || requests.has(key))) return
-    // A refresh supersedes any request already in flight
+  // Whether a fetch of `key` would make a request
+  const wants = (key: string, refresh = false) => refresh || !(entries.has(key) || requests.has(key))
+
+  // Stores what `pending` resolves to, unless a later request for the key superseded it
+  async function track(connectionId: string, key: string, pending: Promise<T>) {
     const request = Symbol(key)
     requests.set(key, request)
     try {
-      const value = await invoke<T>(command, { connection: params })
+      const value = await pending
       if (requests.get(key) === request && connectionExists(connectionId)) entries.set(key, { connectionId, value })
     } catch (e) {
-      console.warn(`Console catalog request ${command} failed`, e)
+      console.warn(`Console catalog request for the ${name} failed`, e)
     } finally {
       if (requests.get(key) === request) requests.delete(key)
     }
+  }
+
+  // A refresh supersedes any request already in flight
+  async function fetch(connectionId: string, key: string, request: () => Promise<T>, refresh = false) {
+    if (wants(key, refresh)) await track(connectionId, key, request())
   }
 
   watch(connections, (list) => {
@@ -95,12 +106,12 @@ function catalogCache<T>(command: string) {
     }
   })
 
-  return { get: (key: string) => entries.get(key)?.value, fetch }
+  return { get: (key: string) => entries.get(key)?.value, wants, track, fetch }
 }
 
-const schemas = catalogCache<DatabaseSchema>("fetch_schema")
-// Listed through the connection's own database, so one list serves every database on the server
-const databaseLists = catalogCache<string[]>("list_databases")
+const schemas = catalogCache<DatabaseSchema>("schema")
+// Keyed by connection: every database on a server lists the same databases
+const databaseLists = catalogCache<string[]>("database list")
 const schemaKey = (connectionId: string, database: string) => `${connectionId}\u0000${database}`
 
 // Each tab runs in its own backend session, keyed by the tab id. Closing it rolls back any open transaction.
@@ -109,11 +120,6 @@ function closeSession(id: string) {
 }
 
 type SessionError = PgError & Partial<Settled>
-
-function toPgError(e: unknown): PgError {
-  const error = e as Partial<PgError> | null
-  return { detail: error?.detail ?? String(e), hint: error?.hint ?? null, ...(error?.code ? { code: error.code } : {}) }
-}
 
 // Commands whose changes an open transaction can still roll back
 const CHANGES = new Set([
@@ -135,6 +141,8 @@ const COMMITS = new Set(["COMMIT", "END"])
 
 let nextRunId = 0
 let nextResultId = 0
+
+export type ResultView = "results" | "output"
 
 // Results a tab keeps besides its pinned ones
 export const MAX_RECENT_RESULTS = 10
@@ -180,6 +188,10 @@ function createTab(draft: Draft) {
           database: database.value ?? connection.value.database,
         },
     )
+    // "connection / database", as the output and the kept results name the target
+    const target = computed(() =>
+      connection.value && params.value ? `${connectionLabel(connection.value)} / ${params.value.database}` : null,
+    )
     const schema = computed(
       () => (params.value && schemas.get(schemaKey(connectionId.value!, params.value.database))) ?? null,
     )
@@ -204,8 +216,8 @@ function createTab(draft: Draft) {
     const resultReadOnly = computed(() => {
       const shown = selectedResult.value
       if (!shown) return null
-      if (shown.params !== params.value) return "Read-only: this result came from another connection or database"
-      if (shown.id !== latestResultId.value) return "Read-only: a later statement ran after this result"
+      if (shown.params !== params.value) return readOnlyMessage({ kind: "other_target" })
+      if (shown.id !== latestResultId.value) return readOnlyMessage({ kind: "stale_result" })
       return null
     })
     const queryError = ref<PgError | null>(null)
@@ -216,13 +228,12 @@ function createTab(draft: Draft) {
     // Kept apart from isExecuting so begin, commit and rollback leave the results on screen
     const isChangingTransaction = ref(false)
     const output = useConsoleOutput()
-    const resultView = ref<"results" | "output">("results")
+    const resultView = ref<ResultView>("results")
 
     // Logs a finished command and moves the tab to the transaction status it left the session in
     function record(entry: NewOutputEntry, after: TxStatus | undefined, committed = false) {
       const before = transaction.value
-      if (connection.value && params.value)
-        output.target(`${connectionLabel(connection.value)} / ${params.value.database}`)
+      if (target.value) output.target(target.value)
       // COMMIT of a failed block is a rollback
       if (after) output.transition(before, after, committed && before === "active")
       const uncommitted = !entry.error && CHANGES.has(entry.command ?? "") && after !== undefined && after !== "idle"
@@ -244,7 +255,7 @@ function createTab(draft: Draft) {
         record(
           {
             kind: "command",
-            text: `Cell edits (${rowCount} ${rowCount === 1 ? "row" : "rows"})`,
+            text: `Cell edits (${plural(rowCount, "row")})`,
             command: "UPDATE",
             rowCount: error ? undefined : rowCount,
             notices,
@@ -299,6 +310,7 @@ function createTab(draft: Draft) {
       savedQueryId,
       connection,
       params,
+      target,
       schema,
       databases,
       results,
@@ -332,11 +344,11 @@ function createTab(draft: Draft) {
   })!
 }
 
-type Tab = ReturnType<typeof createTab>
+export type Tab = ReturnType<typeof createTab>
 const tabs = shallowRef<Tab[]>([])
 const closedTabs = shallowRef<Draft[]>([])
 const activeTabId = ref("")
-const activeTab = computed(() => tabs.value.find((tab) => tab.id === activeTabId.value))
+const activeTab = computed(() => findTab(activeTabId.value))
 const loadError = ref("")
 const saveError = ref("")
 let loading: Promise<void> | undefined
@@ -372,7 +384,7 @@ async function flushWorkspace(): Promise<boolean> {
       saveError.value = ""
       return true
     } catch (error) {
-      saveError.value = String(error)
+      saveError.value = toAppError(error).detail
       return false
     }
   })().finally(() => {
@@ -412,10 +424,10 @@ function loadWorkspace() {
   return (loading ??= (async () => {
     loadError.value = ""
     // Read the legacy draft before loading the history/collection store.
-    const { workspace, legacyQuery } = await invoke<{ workspace: unknown; legacyQuery: string }>(
-      "load_console_workspace",
-    )
-    await loadConnections()
+    const [{ workspace, legacyQuery }] = await Promise.all([
+      invoke<{ workspace: unknown; legacyQuery: string }>("load_console_workspace"),
+      loadConnections(),
+    ])
     if (workspace === null) {
       const draft = newDraft(legacyQuery, activeConnection.value?.id ?? null)
       tabs.value = [createTab(draft)]
@@ -430,7 +442,7 @@ function loadWorkspace() {
     }
   })()
     .catch((error) => {
-      loadError.value = String(error)
+      loadError.value = toAppError(error).detail
     })
     .finally(() => {
       loading = undefined
@@ -438,7 +450,7 @@ function loadWorkspace() {
 }
 
 function selectTab(id: string) {
-  if (id === activeTabId.value || !tabs.value.some((tab) => tab.id === id)) return
+  if (id === activeTabId.value || !findTab(id)) return
   activeTabId.value = id
   scheduleSave()
 }
@@ -455,24 +467,15 @@ function openTab(
   scheduleSave()
 }
 
-// History and the Collection only record a connection's label (or its bare name, in older entries),
-// so the tab is bound only when that identifies exactly one connection.
-function findConnectionId(name: string) {
-  for (const key of [connectionLabel, (conn: Connection) => conn.name]) {
-    const matches = connections.value.filter((conn) => key(conn) === name)
-    if (matches.length) return matches.length === 1 ? matches[0].id : null
-  }
-  return null
-}
-
 async function openQueryInConsole(queryText: string, connectionName: string, database?: string, savedQueryId?: number) {
   await loadWorkspace()
   if (loadError.value) return false
-  const connectionId = findConnectionId(connectionName)
-  const conn = connections.value.find((entry) => entry.id === connectionId)
+  // History and the Collection only record a connection's label (or its bare name, in older entries),
+  // so the tab is bound only when that identifies exactly one connection.
+  const conn = connectionByLabel(connections.value, connectionName)
   openTab(
     queryText,
-    connectionId,
+    conn?.id ?? null,
     conn && database && database !== conn.database ? database : null,
     savedQueryId ?? null,
   )
@@ -518,8 +521,10 @@ function clearClosedTabs() {
   scheduleSave()
 }
 
+const findTab = (id: string) => tabs.value.find((tab) => tab.id === id)
+
 function setQueryText(id: string, queryText: string) {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(id)
   if (!tab || tab.queryText.value === queryText) return
   tab.queryText.value = queryText
   scheduleSave()
@@ -609,14 +614,32 @@ function resolveConnectTarget(tab: Tab, target: string): ConnectTarget {
   return { error: `No connection or database matches "${text}"` }
 }
 
-// Fetches what the editor and the database picker need for the tab's current target. The schema is
-// cached, so `refresh` reads it again to pick up changes made outside the console.
+// Fetches what the editor and the database picker need for the tab's current target, over a single
+// connection when it needs both. The schema is cached, so `refresh` reads it again to pick up changes
+// made outside the console.
 function loadCatalog(tab: Tab, refresh = false) {
   const conn = tab.connection.value
   const params = tab.params.value
   if (!conn || !params) return
-  void schemas.fetch(conn.id, schemaKey(conn.id, params.database), params, refresh)
-  void databaseLists.fetch(conn.id, conn.id, toConnectionParams(conn))
+  const key = schemaKey(conn.id, params.database)
+  if (!databaseLists.wants(conn.id)) return refreshSchema(conn, params, refresh)
+  if (!schemas.wants(key, refresh)) {
+    void databaseLists.fetch(conn.id, conn.id, () =>
+      invoke<string[]>("list_databases", { connection: toConnectionParams(conn) }),
+    )
+    return
+  }
+  const catalog = invoke<Catalog>("fetch_catalog", { connection: params })
+  void schemas.track(
+    conn.id,
+    key,
+    catalog.then((c) => c.schema),
+  )
+  void databaseLists.track(
+    conn.id,
+    conn.id,
+    catalog.then((c) => c.databases),
+  )
 }
 
 const { explain: explainSettings } = useSettingsStore()
@@ -722,7 +745,7 @@ async function runStatement(
       tab.addResult({
         sql: query,
         params,
-        target: `${connectionLabel(connection)} / ${params.database}`,
+        target: tab.target.value!,
         at: Date.now(),
         result,
         rolledBack: prepared.rollBack,
@@ -747,7 +770,7 @@ async function runStatement(
     }
     return true
   } catch (e) {
-    const error = toPgError(e)
+    const error = toAppError(e)
     setRunStatus(tab, run, isCancelled(error) ? "cancelled" : "failed", error.detail)
     if (tab.params.value === params) {
       tab.queryError.value = error
@@ -758,8 +781,9 @@ async function runStatement(
   }
 }
 
-function refreshSchema(connection: Connection, params: ConnectionParams) {
-  void schemas.fetch(connection.id, schemaKey(connection.id, params.database), params, true)
+function refreshSchema(connection: Connection, params: ConnectionParams, refresh = true) {
+  const request = () => invoke<DatabaseSchema>("fetch_schema", { connection: params })
+  void schemas.fetch(connection.id, schemaKey(connection.id, params.database), request, refresh)
 }
 
 function beginTransaction(tab: Tab) {
@@ -793,7 +817,7 @@ async function changeTransaction(
     if (command === "ROLLBACK") tab.invalidateResults()
   } catch (e) {
     if (tab.params.value !== params) return
-    const error = toPgError(e)
+    const error = toAppError(e)
     tab.queryError.value = error
     const { transaction, notices } = (e ?? {}) as SessionError
     tab.record({ kind: "command", text: command, sql: command, command, error, notices }, transaction)
@@ -849,8 +873,6 @@ function cancelQuery(tab: Tab) {
   invoke("cancel_query", { sessionId: tab.id }).catch((e) => console.warn("Failed to cancel query", e))
 }
 
-export type ConsoleTab = Tab
-
 export function useConsoleStore() {
   return {
     tabs,
@@ -862,6 +884,7 @@ export function useConsoleStore() {
     startOverWorkspace,
     hasUnsavedDrafts,
     flushWorkspace,
+    findTab,
     selectTab,
     openTab,
     openQueryInConsole,

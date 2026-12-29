@@ -121,7 +121,7 @@ const segmentClass = (active: boolean) =>
 </script>
 
 <template>
-  <div flex-1 flex flex-col min-h-0 bg-pf-surface text="pf-text [12.5px]">
+  <div flex-1 flex flex-col min-h-0 bg-pf-surface text="pf-text body">
     <div
       v-if="queries.length > 1 || !query.analyzed || !query.timed"
       h-10
@@ -141,7 +141,7 @@ const segmentClass = (active: boolean) =>
         border
         border-pf-edge
         rounded-md
-        text="[11.5px]"
+        text="compact"
         role="tablist"
         aria-label="Plans"
       >
@@ -153,7 +153,6 @@ const segmentClass = (active: boolean) =>
           :aria-selected="index === queryIndex"
           px-2.5
           rounded
-          border-none
           cursor-pointer
           :class="segmentClass(index === queryIndex)"
           @click="queryIndex = index"
@@ -170,8 +169,8 @@ const segmentClass = (active: boolean) =>
         h-5.5
         px-1.5
         rounded
-        text="[10.5px] [#FCD34D]"
-        class="bg-amber-400/12"
+        text="caption warn-300"
+        class="bg-warn-400/12"
         title="Without ANALYZE the plan only has the planner's estimates. ANALYZE runs the statement to measure it."
       >
         <div i-lucide-info text-xs></div>
@@ -186,7 +185,7 @@ const segmentClass = (active: boolean) =>
         px-1.5
         rounded
         bg-pf-line
-        text="[10.5px] pf-soft"
+        text="caption pf-soft"
         title="ANALYZE ran with TIMING OFF: rows and loops were counted, time was not"
       >
         <div i-lucide-timer-off text-xs></div>
@@ -194,7 +193,7 @@ const segmentClass = (active: boolean) =>
       </span>
     </div>
 
-    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text="[11.5px] pf-text" leading="[1.6]" font-mono>{{
+    <pre v-if="view === 'json'" flex-1 overflow-auto m-0 p-4 text="compact pf-text" leading="[1.6]" font-mono>{{
       json
     }}</pre>
 
@@ -214,7 +213,7 @@ const segmentClass = (active: boolean) =>
             bg-pf-surface
             border-b
             border-pf-line
-            text="[10.5px] pf-faint"
+            text="caption pf-faint"
             tracking="[0.06em]"
             :style="{ gridTemplateColumns: columns }"
           >
@@ -242,7 +241,7 @@ const segmentClass = (active: boolean) =>
             @toggle="toggle(node)"
           />
 
-          <div v-if="hasExtras" px-4 py-3 flex flex-col gap-1 text="[11px] pf-muted" leading="[1.6]">
+          <div v-if="hasExtras" px-4 py-3 flex flex-col gap-1 text="small pf-muted" leading="[1.6]">
             <div v-if="query.planningBuffers">
               <span text-pf-faint>Planning buffers:</span> {{ formatBuffers(query.planningBuffers) }}
             </div>

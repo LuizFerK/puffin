@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Button from "../../Button.vue"
+
 export type PlanView = "tree" | "json"
 
 defineProps<{ view: PlanView; showDetails: boolean }>()
@@ -20,14 +22,13 @@ const VIEWS: { id: PlanView; label: string }[] = [
     v-if="view === 'tree'"
     type="button"
     :aria-pressed="showDetails"
-    class="h-[26px] text-[11.5px]"
+    class="h-[26px] text-compact"
     flex
     items-center
     gap-1.5
     px-2
     rounded-md
     border
-    border-solid
     border-pf-edge
     cursor-pointer
     shrink-0
@@ -35,14 +36,13 @@ const VIEWS: { id: PlanView; label: string }[] = [
     title="Every condition, key and counter under each node"
     @click="emit('update:showDetails', !showDetails)"
   >
-    <span :class="showDetails ? 'i-lucide-list-collapse' : 'i-lucide-list-tree'" class="text-[13px]" />Details
+    <span :class="showDetails ? 'i-lucide-list-collapse' : 'i-lucide-list-tree'" class="text-medium" />Details
   </button>
   <div
-    class="h-[26px] text-[11.5px]"
+    class="h-[26px] text-compact"
     flex
     p-0.5
     border
-    border-solid
     border-pf-edge
     rounded-md
     shrink-0
@@ -57,7 +57,6 @@ const VIEWS: { id: PlanView; label: string }[] = [
       :aria-selected="view === item.id"
       px-2.5
       rounded
-      border-none
       cursor-pointer
       :class="view === item.id ? 'bg-pf-line text-pf-strong' : 'bg-transparent text-pf-muted hover:text-pf-strong'"
       @click="emit('update:view', item.id)"
@@ -65,25 +64,14 @@ const VIEWS: { id: PlanView; label: string }[] = [
       {{ item.label }}
     </button>
   </div>
-  <button
-    type="button"
-    class="h-[26px] text-[11.5px]"
-    flex
-    items-center
-    gap-1.5
-    px-2
-    rounded-md
-    border
-    border-solid
-    border-pf-edge
-    bg-transparent
-    cursor-pointer
-    shrink-0
-    text-pf-soft
-    hover:text-pf-strong
+  <Button
+    class="text-compact"
+    variant="secondary"
+    size="26"
+    icon="i-lucide-copy"
     title="Copy the plan as JSON"
     @click="(e: MouseEvent) => emit('copy', e)"
   >
-    <span i-lucide-copy class="text-[13px]" />Copy plan
-  </button>
+    Copy plan
+  </Button>
 </template>

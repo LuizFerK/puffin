@@ -7,16 +7,26 @@ export interface QuerySegment {
   text: string
 }
 
+// The statement under the cursor, counted from 1, out of every statement in the editor
+export interface ActiveStatement {
+  index: number
+  total: number
+}
+
 /**
  * Attaches query-selection behavior to a Monaco editor instance.
  * Splits the editor text into individual queries (delimited by `;` or blank lines
  * outside strings and comments, the same split autocomplete uses),
  * highlights the active segment with decorations, and provides `getQueryAtCursor()`
  * to retrieve the query text under the cursor and `getSegmentsToRun()` for the statements a selection covers.
+ * `onActiveStatement` hears which statement the cursor is on, from the same debounced pass as the highlight.
  *
  * Call `dispose()` when tearing down the editor.
  */
-export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
+export function useQuerySelector(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  onActiveStatement?: (statement: ActiveStatement | null) => void,
+) {
   const decorationCollection = editor.createDecorationsCollection()
   let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -60,8 +70,11 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     if (!position) return null
 
     const cursorOffset = model.getOffsetAt(position)
-    const segments = getSegments(cursorOffset)
+    return pickSegment(model, getSegments(cursorOffset), cursorOffset)
+  }
 
+  /** The segment under the cursor, else the nearest one; without any, the whole text. */
+  function pickSegment(model: monaco.editor.ITextModel, segments: QuerySegment[], cursorOffset: number) {
     if (segments.length === 0) {
       const fullText = model.getValue()
       return fullText ? { start: 0, end: fullText.length, text: fullText } : null
@@ -135,11 +148,21 @@ export function useQuerySelector(editor: monaco.editor.IStandaloneCodeEditor) {
     highlightTimer = setTimeout(highlightActiveQuery, 150)
   }
 
+  // Splits the text once for both the highlight and the statement count
   function highlightActiveQuery() {
     const model = editor.getModel()
-    if (!model) return
+    const position = editor.getPosition()
+    if (!model) return onActiveStatement?.(null)
+    if (!position) {
+      decorationCollection.clear()
+      return onActiveStatement?.(null)
+    }
 
-    const segment = getSegmentAtCursor()
+    const cursorOffset = model.getOffsetAt(position)
+    const segments = getSegments(cursorOffset)
+    const segment = pickSegment(model, segments, cursorOffset)
+    const index = segment ? segments.indexOf(segment) : -1
+    onActiveStatement?.(index >= 0 ? { index: index + 1, total: segments.length } : null)
     if (!segment) {
       decorationCollection.clear()
       return

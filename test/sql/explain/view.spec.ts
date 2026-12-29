@@ -3,8 +3,6 @@ import { parseExplain, type ExplainQuery } from "../../../src/sql/explain/plan"
 import {
   branchGlyph,
   defaultNode,
-  formatDuration,
-  formatShare,
   misestimateFlag,
   misestimateWarning,
   removedRows,
@@ -19,23 +17,6 @@ import plain from "./fixtures/plain.json"
 import timingOff from "./fixtures/timing_off.json"
 
 const parse = (fixture: unknown): ExplainQuery => parseExplain(fixture)![0]
-
-describe("formatDuration", () => {
-  it("keeps fewer decimals as durations grow", () => {
-    expect(formatDuration(0)).toBe("0.00 ms")
-    expect(formatDuration(0.004)).toBe("<0.01 ms")
-    expect(formatDuration(0.421)).toBe("0.42 ms")
-    expect(formatDuration(27.104)).toBe("27.1 ms")
-    expect(formatDuration(1204.6)).toBe("1,205 ms")
-  })
-})
-
-describe("formatShare", () => {
-  it("drops the decimal from 10% up", () => {
-    expect(formatShare(0.003)).toBe("0.3%")
-    expect(formatShare(0.711)).toBe("71%")
-  })
-})
 
 describe("splitTitle", () => {
   it("splits the node name from what it reads", () => {

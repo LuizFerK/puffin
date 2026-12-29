@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, toRef, watch } from "vue"
+import { ref, onMounted, onBeforeUnmount, onActivated, toRef, watch } from "vue"
 import * as monaco from "monaco-editor"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
 import jsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker"
 import { conf as sqlConf, language as sqlLanguage } from "monaco-editor/esm/vs/basic-languages/sql/sql.js"
 import type { DatabaseSchema, QueryRun } from "../../types"
-import { useQuerySelector } from "../../composables/useQuerySelector"
+import { useQuerySelector, type ActiveStatement } from "../../composables/useQuerySelector"
 import { useSchemaCompletion } from "../../composables/useSchemaCompletion"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { initVimMode, StatusBar } from "monaco-vim"
 import VimStatusBar, { type VimModeState } from "./VimStatusBar.vue"
 import { defineExCommand, forwardDeadKeys } from "../../helpers/vimCommands"
-import { splitStatements } from "../../sql/completion/statement"
 import { monacoTheme } from "../../theme/monacoTheme"
 
 self.MonacoEnvironment = {
@@ -66,6 +65,8 @@ const models = new Map<
 >()
 let currentId: string | null = null
 let syncing = false
+// The text the current model holds as of its last emit or sync, which spares reading it back to compare
+let knownValue: string | null = null
 
 function syncModel() {
   if (!editor) return
@@ -82,13 +83,15 @@ function syncModel() {
       currentId = props.tabId
       editor.setModel(next.model)
       if (next.viewState) editor.restoreViewState(next.viewState)
+      knownValue = null
     }
-    if (editor.getValue() !== props.modelValue) {
+    if (props.modelValue !== knownValue && editor.getValue() !== props.modelValue) {
       const model = editor.getModel()!
       editor.pushUndoStop()
       editor.executeEdits("console", [{ range: model.getFullModelRange(), text: props.modelValue }])
       editor.pushUndoStop()
     }
+    knownValue = props.modelValue
     for (const [id, { model }] of models) {
       if (props.tabIds.includes(id)) continue
       model.dispose()
@@ -218,29 +221,12 @@ let schemaCompletion: ReturnType<typeof useSchemaCompletion> | null = null
 const vimStatusBar = ref<InstanceType<typeof VimStatusBar> | null>(null)
 const vimModeState = ref<VimModeState>({ mode: "normal" })
 const cursor = ref<{ line: number; column: number } | null>(null)
-const statement = ref<{ index: number; total: number } | null>(null)
-let positionTimer: ReturnType<typeof setTimeout> | null = null
+// Counted by the query selector, which waits for typing to pause as splitting the text is linear in its length
+const statement = ref<ActiveStatement | null>(null)
 
-// Splitting the text is linear in its length, so the statement count waits for typing to pause
 function trackPosition() {
   const position = editor?.getPosition()
   cursor.value = position ? { line: position.lineNumber, column: position.column } : null
-  if (positionTimer) clearTimeout(positionTimer)
-  positionTimer = setTimeout(countStatements, 150)
-}
-
-function countStatements() {
-  const model = editor?.getModel()
-  const position = editor?.getPosition()
-  if (!model || !position) {
-    statement.value = null
-    return
-  }
-  const offset = model.getOffsetAt(position)
-  const statements = splitStatements(model.getValue(), offset).filter((s) => s.tokens.length > 0)
-  const current = querySelector?.getSegmentAtCursor()
-  const index = statements.findIndex((s) => s.tokens[0].start === current?.start)
-  statement.value = statements.length && index >= 0 ? { index: index + 1, total: statements.length } : null
 }
 let vim: { dispose(): void } | null = null
 let disposeExCommands: (() => void)[] = []
@@ -309,7 +295,9 @@ onMounted(() => {
   syncModel()
 
   // Set up query selector (highlight + cursor detection)
-  querySelector = useQuerySelector(editor)
+  querySelector = useQuerySelector(editor, (active) => {
+    statement.value = active
+  })
   showRuns()
 
   schemaCompletion = useSchemaCompletion(editor, toRef(props, "schema"))
@@ -320,7 +308,9 @@ onMounted(() => {
   trackPosition()
 
   editor.onDidChangeModelContent(() => {
-    if (!syncing && currentId && editor) emit("update:modelValue", currentId, editor.getValue())
+    if (syncing || !currentId || !editor) return
+    knownValue = editor.getValue()
+    emit("update:modelValue", currentId, knownValue)
   })
 
   // Bind Ctrl+Enter (Cmd+Enter on Mac) to execute the selected statements, or the one under the cursor
@@ -371,6 +361,9 @@ function appendText(text: string) {
 
 defineExpose({ getQueriesToRun, appendText })
 
+// The kept-alive console leaves the document while another page shows, and Monaco measured it as empty then
+onActivated(() => editor?.layout())
+
 watch([() => props.tabId, () => props.tabIds, () => props.modelValue], syncModel)
 watch(() => props.runs, showRuns)
 
@@ -386,7 +379,6 @@ onBeforeUnmount(() => {
   models.clear()
   runMarkers.clear()
   if (animationTimer) clearTimeout(animationTimer)
-  if (positionTimer) clearTimeout(positionTimer)
 })
 </script>
 
@@ -434,16 +426,16 @@ onBeforeUnmount(() => {
   color: rgb(var(--pf-muted));
 }
 .cgmr.query-run--running {
-  color: #60a5fa;
+  color: rgb(var(--pf-info-400));
 }
 .cgmr.query-run--succeeded {
   color: rgb(var(--pf-accent-bright));
 }
 .cgmr.query-run--failed {
-  color: #f87171;
+  color: rgb(var(--pf-danger-400));
 }
 .cgmr.query-run--cancelled {
-  color: #fbbf24;
+  color: rgb(var(--pf-warn-400));
 }
 .cgmr.query-run--skipped {
   color: #eab308;

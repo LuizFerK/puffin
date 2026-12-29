@@ -68,24 +68,24 @@ function save() {
         <span text-pf-faint>{{ typeName }}</span>
         <span v-if="isNull" text-pf-dim>NULL</span>
         <span v-if="readOnly" flex items-center gap-1 text-pf-faint> <span i-lucide-lock></span>{{ readOnly }} </span>
-        <span v-else-if="error" text-red-400>{{ error }}</span>
+        <span v-else-if="error" text-danger-400>{{ error }}</span>
       </div>
-      <div ref="container" h="[60vh]" border border-solid border-pf-edge rounded-lg overflow-hidden></div>
+      <div ref="container" h="[60vh]" border border-pf-edge rounded-lg overflow-hidden></div>
     </div>
 
     <template #footer>
-      <Button variant="secondary" icon="i-lucide-copy" @click="emit('copy', $event)">Copy</Button>
+      <Button variant="ghost" icon="i-lucide-copy" @click="emit('copy', $event)">Copy</Button>
       <div flex-1></div>
       <Button
+        variant="ghost"
         v-if="readOnly === null && nullable && !isNull"
-        variant="secondary"
         icon="i-lucide-circle-slash"
         @click="emit('setNull')"
       >
         Set NULL
       </Button>
-      <Button variant="secondary" @click="emit('close')">Close</Button>
-      <Button v-if="readOnly === null" variant="primary" icon="i-lucide-check" :disabled="!canSave" @click="save">
+      <Button variant="ghost" @click="emit('close')">Close</Button>
+      <Button v-if="readOnly === null" variant="solid" icon="i-lucide-check" :disabled="!canSave" @click="save">
         Save
       </Button>
     </template>

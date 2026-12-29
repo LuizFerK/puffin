@@ -16,10 +16,10 @@ const props = defineProps<{
 
 // Full class strings so UnoCSS can extract them
 const MODE_STYLES: Record<string, { label: string; classes: string }> = {
-  normal: { label: "NORMAL", classes: "bg-emerald-500 text-pf-ink" },
-  insert: { label: "INSERT", classes: "bg-blue-400 text-[#06121F]" },
+  normal: { label: "NORMAL", classes: "bg-pf-accent text-pf-ink" },
+  insert: { label: "INSERT", classes: "bg-info-400 text-[#06121F]" },
   visual: { label: "VISUAL", classes: "bg-violet-400 text-[#120A1F]" },
-  replace: { label: "REPLACE", classes: "bg-red-400 text-[#1F0707]" },
+  replace: { label: "REPLACE", classes: "bg-danger-400 text-[#1F0707]" },
 }
 
 const VISUAL_LABELS: Record<string, string> = {
@@ -47,11 +47,11 @@ defineExpose({ container })
 
 <template>
   <div
-    class="vim-status-bar h-[26px] shrink-0 flex items-center gap-[14px] px-4 border-b border-solid border-pf-line bg-pf-surface text-[11px] text-pf-label"
+    class="vim-status-bar h-[26px] shrink-0 flex items-center gap-[14px] px-4 border-b border-pf-line bg-pf-surface text-small text-pf-label"
   >
     <span
       v-if="vim"
-      class="shrink-0 px-1.5 py-px rounded-[3px] text-[10px] leading-[14px] font-bold transition-colors duration-100"
+      class="shrink-0 px-1.5 py-px rounded-[3px] text-tiny leading-[14px] font-bold transition-colors duration-100"
       :class="modeStyle.classes"
     >
       {{ modeStyle.label }}

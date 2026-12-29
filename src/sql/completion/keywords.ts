@@ -238,3 +238,40 @@ export const FUNCTIONS = [
   "unnest",
   "generate_series",
 ]
+
+/** Non-reserved words the highlighter still shows as keywords, beyond the lists above. */
+export const HIGHLIGHT_KEYWORDS = ["BY", "CASCADE", "INDEX", "KEY", "RECURSIVE", "REVOKE", "VIEW"]
+
+/** Reserved words that read as values: SQL-standard functions called without parentheses. */
+export const VALUE_FUNCTIONS = new Set([
+  "CURRENT_DATE",
+  "CURRENT_TIME",
+  "CURRENT_TIMESTAMP",
+  "LOCALTIME",
+  "LOCALTIMESTAMP",
+])
+
+export const TYPES = [
+  "int",
+  "integer",
+  "bigint",
+  "smallint",
+  "serial",
+  "bigserial",
+  "text",
+  "varchar",
+  "char",
+  "boolean",
+  "bool",
+  "date",
+  "timestamp",
+  "timestamptz",
+  "uuid",
+  "json",
+  "jsonb",
+  "numeric",
+  "decimal",
+  "real",
+  "float",
+  "double",
+]

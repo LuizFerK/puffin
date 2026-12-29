@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, shallowRef } from "vue"
+import { computed, inject, ref, shallowRef } from "vue"
 import type { CellValue, ResultColumn } from "../../types"
 import { compactViewerText, editorText, parseCellKey, previewCellValue, viewerText } from "../../helpers/cellHelpers"
 import { RESULT_EDITS_KEY } from "../../composables/useResultEdits"
+import { useScrollMemory } from "../../composables/useScrollMemory"
 import ContextMenu, { type ContextMenuItem } from "../ContextMenu.vue"
 import ResultsCellEditor from "./ResultsCellEditor.vue"
 import ResultsCellViewer from "./ResultsCellViewer.vue"
@@ -22,16 +23,29 @@ const emit = defineEmits<{
 const { pending, editing, readOnlyReasons, startEdit, cancelEdit, commit, setCell, setNull, revert } =
   inject(RESULT_EDITS_KEY)!
 
+const scroller = ref<HTMLElement | null>(null)
+useScrollMemory(scroller)
+
 const menu = shallowRef<{ event: MouseEvent; row: number; col: number } | null>(null)
 const viewing = shallowRef<{ row: number; col: number } | null>(null)
 
-// Pending edits indexed by row, so v-memo only re-renders the rows they touch
-const pendingByRow = computed(() => {
-  const byRow = new Map<number, Map<number, string | null>>()
+type RowEdits = Map<number, string | null>
+
+const sameEdits = (a: RowEdits, b: RowEdits) =>
+  a.size === b.size && [...a].every(([col, value]) => b.has(col) && b.get(col) === value)
+
+// Pending edits indexed by row, so v-memo only re-renders the rows they touch: a row whose edits didn't change
+// keeps its previous map
+const pendingByRow = computed<Map<number, RowEdits>>((previous) => {
+  const byRow = new Map<number, RowEdits>()
   for (const [key, value] of pending.value) {
     const [row, col] = parseCellKey(key)
     if (!byRow.has(row)) byRow.set(row, new Map())
     byRow.get(row)!.set(col, value)
+  }
+  for (const [row, edits] of byRow) {
+    const before = previous?.get(row)
+    if (before && sameEdits(before, edits)) byRow.set(row, before)
   }
   return byRow
 })
@@ -47,21 +61,26 @@ const INTEGER_TYPES = new Set(["int2", "int4", "int8", "oid", "smallint", "integ
 const DECIMAL_TYPES = new Set(["numeric", "decimal", "float4", "float8", "real", "double precision", "money"])
 const TEMPORAL_TYPES = new Set(["timestamptz", "timestamp", "date", "time", "timetz", "interval"])
 
-// Decimals line up on the right; integers keep the number color of the editor
-const alignRight = (col: number) => DECIMAL_TYPES.has(props.columnMeta[col]?.type_name)
-
-function valueClass(col: number) {
-  const type = props.columnMeta[col]?.type_name
+function valueClass(type: string) {
   if (INTEGER_TYPES.has(type)) return "number-cell"
   if (TEMPORAL_TYPES.has(type)) return "text-pf-soft"
   return "text-pf-strong"
 }
 
+// Decimals line up on the right; integers keep the number color of the editor
+const columnStyles = computed(() =>
+  props.columnMeta.map(({ type_name }) => ({
+    align: DECIMAL_TYPES.has(type_name) ? "text-right" : "",
+    valueClass: valueClass(type_name),
+  })),
+)
+const DEFAULT_COLUMN_STYLE = { align: "", valueClass: "text-pf-strong" }
+
 function cellClass(row: number, col: number) {
   const isNull = displayedValue(row, col) === null
-  const align = alignRight(col) ? "text-right" : ""
-  if (!isModified(row, col)) return [align, isNull ? "text-pf-dim" : valueClass(col)]
-  return [align, "edited-cell", isNull ? "text-amber-300/60" : "text-amber-200"]
+  const { align, valueClass } = columnStyles.value[col] ?? DEFAULT_COLUMN_STYLE
+  if (!isModified(row, col)) return [align, isNull ? "text-pf-dim" : valueClass]
+  return [align, "edited-cell", isNull ? "text-warn-300/60" : "text-warn-200"]
 }
 
 function initialEditorText(row: number, col: number) {
@@ -154,9 +173,9 @@ function setViewerNull() {
 </script>
 
 <template>
-  <div flex-1 min-h-0 overflow-auto bg-pf-bg>
+  <div ref="scroller" flex-1 min-h-0 overflow-auto bg-pf-bg>
     <!-- Separate borders: WebKitGTK, the Linux webview, drops sticky headers on collapsed-border tables -->
-    <table class="text-[12px] border-separate border-spacing-0" w-full text-left>
+    <table class="text-ui border-separate border-spacing-0" w-full text-left>
       <thead>
         <tr>
           <th class="head-cell" w-11 px-2.5 text-right text-pf-dim font-medium>#</th>
@@ -166,12 +185,11 @@ function setViewerNull() {
             class="head-cell"
             px-3
             border-l
-            border-solid
             border-l-pf-hover
             font-semibold
             text-pf-strong
             whitespace-nowrap
-            :class="alignRight(j) ? 'text-right' : ''"
+            :class="columnStyles[j].align"
           >
             {{ col.name }} <span text-pf-faint font-normal>{{ col.type_name }}</span>
           </th>
@@ -188,7 +206,7 @@ function setViewerNull() {
         >
           <td py-1.5 px-2.5 text-right text-pf-dim>{{ i + 1 }}</td>
           <template v-for="(_, j) in row" :key="j">
-            <td v-if="editingCol(i) === j" p-0 min-w-40 max-w-xs border-l border-solid border-l-pf-hover>
+            <td v-if="editingCol(i) === j" p-0 min-w-40 max-w-xs border-l border-l-pf-hover>
               <ResultsCellEditor
                 :initial-text="initialEditorText(i, j)"
                 :type-name="columnMeta[j].type_name"
@@ -201,7 +219,6 @@ function setViewerNull() {
               py-1.5
               px-3
               border-l
-              border-solid
               border-l-pf-hover
               whitespace-nowrap
               :class="cellClass(i, j)"
@@ -269,7 +286,7 @@ function setViewerNull() {
 }
 
 .edited-cell {
-  background: rgba(251, 191, 36, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.55);
+  background: rgb(var(--pf-warn-400) / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(var(--pf-warn-400) / 0.55);
 }
 </style>

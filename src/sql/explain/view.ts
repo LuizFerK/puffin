@@ -1,24 +1,10 @@
 import type { ExplainQuery, PlanNode } from "./plan"
-import { formatFactor, formatPercent, formatRows } from "./format"
+import { formatDuration, formatFactor, formatRows, formatShare } from "./format"
 
 /**
  * Derived values for the plan viewer: compact labels and the picks it
  * highlights (slowest node, worst estimate), all read from a parsed plan.
  */
-
-/** Short durations for tight cells: `27.1 ms`, `0.42 ms`, `1,204 ms`; formatMs keeps the full precision. */
-export function formatDuration(ms: number): string {
-  if (ms > 0 && ms < 0.01) return "<0.01 ms"
-  const digits = ms >= 100 ? 0 : ms >= 1 ? 1 : 2
-  return `${ms.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ms`
-}
-
-/** A share of the run with a decimal only where it matters: `71%`, `0.3%`. */
-export function formatShare(fraction: number): string {
-  const percent = fraction * 100
-  if (percent >= 10) return `${Math.round(percent)}%`
-  return formatPercent(fraction)
-}
 
 /** `Seq Scan on public.orders o` → name `Seq Scan`, target `on public.orders o`. */
 export function splitTitle(title: string): { name: string; target: string } {
@@ -66,10 +52,8 @@ const FLAG_FACTOR = 2
 export function misestimateFlag(node: PlanNode): string | null {
   const misestimate = node.misestimate
   if (!misestimate?.direction || misestimate.factor < FLAG_FACTOR) return null
-  return `${formatTimes(misestimate.factor)}× ${misestimate.direction}`
+  return `${formatFactor(misestimate.factor, "short")}× ${misestimate.direction}`
 }
-
-const formatTimes = (factor: number) => factor.toLocaleString("en-US", { maximumFractionDigits: factor < 100 ? 1 : 0 })
 
 /** The warning under a node with a flagged estimate, in words. */
 export function misestimateWarning(node: PlanNode): string | null {
@@ -180,7 +164,7 @@ function estimateCell(query: ExplainQuery): StatCell {
   return {
     label: "WORST ESTIMATE",
     value: name,
-    note: [target, `${formatTimes(factor)}× ${direction}`].filter(Boolean).join(", "),
+    note: [target, `${formatFactor(factor, "short")}× ${direction}`].filter(Boolean).join(", "),
   }
 }
 

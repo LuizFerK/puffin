@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from "vue"
+import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from "vue"
 import Button from "../components/Button.vue"
 import Select from "../components/Select.vue"
 import Modal from "../components/Modal.vue"
+import FormInput from "../components/FormInput.vue"
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue"
 import Tabs from "../components/Tabs.vue"
 import QueryEditor, { type ConsoleExCommand } from "../components/console/QueryEditor.vue"
-import ConsoleTabResults from "../components/console/ConsoleTabResults.vue"
+import ResultsPanel from "../components/console/ResultsPanel.vue"
+import TransactionControls from "../components/console/TransactionControls.vue"
 import { useQueryStore } from "../stores/queryStore"
 import { useConnectionStore } from "../stores/connectionStore"
-import { useConsoleStore, type ConsoleTab, type ExplainMode } from "../stores/consoleStore"
+import { useConsoleStore, type Tab, type ExplainMode } from "../stores/consoleStore"
 import { connectionLabel } from "../helpers/connectionHelpers"
+import { toAppError } from "../helpers/errorHelpers"
 import { useSettingsStore } from "../stores/settingsStore"
 import { destructiveStatement } from "../sql/completion"
 import { analyzedStatement } from "../sql/explain/rewrite"
@@ -19,6 +22,7 @@ const {
   tabs,
   closedTabs,
   activeTab,
+  findTab,
   loadError,
   saveError,
   loadWorkspace,
@@ -63,8 +67,8 @@ const databaseOptions = computed(() => {
   return names.map((name) => ({ value: name, label: name }))
 })
 
-// The schema is read again on opening the console and when a tab changes target, so changes made
-// elsewhere show up; moving between tabs reuses what was already read
+// The schema is read again when the console first opens and when a tab changes target, so changes made
+// elsewhere show up; moving between tabs, or leaving the kept-alive page and coming back, reuses what was read
 watch(
   () => [activeTab.value, activeTab.value?.params.value] as const,
   (current, previous) => {
@@ -81,7 +85,7 @@ async function startOver() {
   try {
     setAsideAt.value = await startOverWorkspace()
   } catch (error) {
-    startOverError.value = String(error)
+    startOverError.value = toAppError(error).detail
   }
 }
 
@@ -91,11 +95,16 @@ const consoleRoot = ref<HTMLElement | null>(null)
 const editorTop = ref<HTMLElement | null>(null)
 const isDragging = ref(false)
 
+// A split measured while the kept-alive page is hidden would come out empty, so it waits until the page shows
+let splitStale = false
+
 // Splits the space below the toolbars evenly between the editor and the results
 function onResize() {
-  if (!consoleRoot.value || !editorTop.value) return
+  const root = consoleRoot.value
+  splitStale = !root?.isConnected || !editorTop.value
+  if (!root || !editorTop.value || splitStale) return
   const top = editorTop.value.getBoundingClientRect().top
-  editorHeight.value = Math.round((consoleRoot.value.getBoundingClientRect().bottom - top) / 2)
+  editorHeight.value = Math.round((root.getBoundingClientRect().bottom - top) / 2)
 }
 
 // The editor only renders once the workspace has loaded
@@ -105,6 +114,16 @@ onMounted(() => {
   void loadWorkspace()
   onResize()
   window.addEventListener("resize", onResize)
+})
+
+onActivated(() => {
+  if (splitStale) onResize()
+})
+
+// Leaving the page saves the drafts, as unmounting did before the page was kept alive
+onDeactivated(() => {
+  if (isDragging.value) stopDrag()
+  void flushWorkspace()
 })
 
 onBeforeUnmount(() => {
@@ -153,7 +172,7 @@ function acceptDestructiveRun() {
 
 // Asks before `action` throws away the tab's pending cell edits and, when it ends the tab's session,
 // its open transaction
-function confirmDiscard(tab: ConsoleTab, action: string, endsSession: boolean, run: (confirmed: boolean) => void) {
+function confirmDiscard(tab: Tab, action: string, endsSession: boolean, run: (confirmed: boolean) => void) {
   const lost = [
     hasCellEdits(tab) && "pending cell edits",
     endsSession && hasOpenTransaction(tab) && "open transaction (rolling back its uncommitted changes)",
@@ -162,16 +181,16 @@ function confirmDiscard(tab: ConsoleTab, action: string, endsSession: boolean, r
   discardAction.value = { message: `${action} discards this tab's ${lost.join(" and its ")}.`, run: () => run(true) }
 }
 
-function requestClose(tab: ConsoleTab) {
+function requestClose(tab: Tab) {
   confirmDiscard(tab, "Closing this tab", true, (confirmed) => closeTab(tab, confirmed))
 }
 
-function requestSelectResult(tab: ConsoleTab, id: number | null) {
+function requestSelectResult(tab: Tab, id: number | null) {
   if (id === tab.selectedResultId.value) return selectResult(tab, id)
   confirmDiscard(tab, "Switching results", false, (confirmed) => selectResult(tab, id, confirmed))
 }
 
-function requestCloseResult(tab: ConsoleTab, id: number) {
+function requestCloseResult(tab: Tab, id: number) {
   if (id !== tab.selectedResultId.value) return closeResult(tab, id)
   confirmDiscard(tab, "Closing this result", false, (confirmed) => closeResult(tab, id, confirmed))
 }
@@ -188,17 +207,17 @@ const tabItems = computed(() =>
 )
 
 function requestCloseById(id: string | number) {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(String(id))
   if (tab) requestClose(tab)
 }
 
-function changeConnection(value: string | number, tab: ConsoleTab) {
+function changeConnection(value: string | number, tab: Tab) {
   const id = String(value) || null
   if (id === tab.connectionId.value) return
   confirmDiscard(tab, "Changing the connection", true, (confirmed) => setTabConnection(tab, id, confirmed))
 }
 
-function changeDatabase(value: string | number, tab: ConsoleTab) {
+function changeDatabase(value: string | number, tab: Tab) {
   const database = String(value)
   if (database === tab.params.value?.database) return
   confirmDiscard(tab, "Changing the database", true, (confirmed) => setTabDatabase(tab, database, confirmed))
@@ -207,7 +226,7 @@ function changeDatabase(value: string | number, tab: ConsoleTab) {
 const BUSY_MESSAGE = "This tab is busy, try again once it finishes"
 
 function connectFromVim(id: string, target: string) {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(id)
   if (!tab) return
   const resolved = resolveConnectTarget(tab, target)
   if ("error" in resolved) return resolved.error
@@ -222,7 +241,7 @@ function connectFromVim(id: string, target: string) {
 }
 
 function transactionFromVim(id: string, action: "begin" | "commit" | "rollback") {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(id)
   if (!tab) return
   if (!tab.connection.value) return "Select a connection for this tab first"
   if (tab.isBusy.value) return BUSY_MESSAGE
@@ -248,7 +267,7 @@ const exCommands: ConsoleExCommand[] = [
 // Runs `queries` in order, or the whole editor text without them. With `explain`, shows their plans:
 // only for the statements the editor picked, as the whole text isn't one statement to explain.
 function requestExecute(id: string, queries?: string[], explain?: ExplainMode) {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(id)
   if (!tab || tab.isBusy.value || queries?.length === 0 || (explain && !queries)) return
   const run = () =>
     confirmDiscard(tab, "Running a new query", false, (confirmed) => {
@@ -279,7 +298,7 @@ function requestExecute(id: string, queries?: string[], explain?: ExplainMode) {
 
 const formatError = ref("")
 async function onFormatQuery(id: string) {
-  const tab = tabs.value.find((entry) => entry.id === id)
+  const tab = findTab(id)
   if (!tab) return
   const text = tab.queryText.value
   formatError.value = ""
@@ -296,7 +315,7 @@ watch([activeTab, () => activeTab.value?.queryText.value], () => {
   formatError.value = ""
 })
 
-const tabToSave = shallowRef<ConsoleTab | null>(null)
+const tabToSave = shallowRef<Tab | null>(null)
 const saveName = ref("")
 // The Collection entry to overwrite, or "new" to add one
 const saveTarget = ref<number | "new">("new")
@@ -311,7 +330,7 @@ const overwritten = computed(() => savedQueries.value.find((query) => query.id =
 // unless Overwrite is chosen explicitly
 const savesAsNew = computed(() => !overwritten.value || saveName.value.trim() !== overwritten.value.name)
 
-async function openSaveModal(tab: ConsoleTab) {
+async function openSaveModal(tab: Tab) {
   collectionError.value = ""
   await loadQueries()
   // The tab's entry may have been deleted since it was opened or saved
@@ -355,18 +374,20 @@ async function saveToCollection(asNew = savesAsNew.value) {
 
 // The split button repeats the last Explain or Analyze; its menu picks one and sets the options
 const lastExplain = ref<ExplainMode>("plan")
-const explainMenu = ref<{ x: number; y: number } | null>(null)
+const explainMenu = ref<HTMLElement | null>(null)
 const explainGroup = ref<HTMLElement | null>(null)
 
-const EXPLAIN_MODES: Record<ExplainMode, { label: string; icon: string; title: string }> = {
+const EXPLAIN_MODES: Record<ExplainMode, { label: string; icon: string; hint: string; title: string }> = {
   plan: {
     label: "Explain",
     icon: "i-lucide-list-tree",
+    hint: "plans only",
     title: "Show the plan of the statement under the cursor, or of the selected ones, without running them",
   },
   analyze: {
     label: "Analyze",
     icon: "i-lucide-gauge",
+    hint: "runs, then rolls back",
     title:
       "EXPLAIN ANALYZE: runs the statement to measure its plan, then rolls back what it changed. Sequences still advance.",
   },
@@ -379,28 +400,18 @@ function runExplain(mode: ExplainMode) {
 }
 
 function openExplainMenu() {
-  const rect = explainGroup.value?.getBoundingClientRect()
-  if (rect) explainMenu.value = { x: rect.left, y: rect.bottom + 4 }
+  explainMenu.value = explainGroup.value
 }
 
 const explainMenuItems = computed<ContextMenuItem[]>(() => {
   const busy = activeTab.value?.isBusy.value ?? true
   const toggle = (key: "buffers" | "verbose" | "settings") => () => updateExplain({ [key]: !explain.value[key] })
+  const modes = (Object.keys(EXPLAIN_MODES) as ExplainMode[]).map((mode) => {
+    const { label, hint, icon } = EXPLAIN_MODES[mode]
+    return { label, hint, icon, disabled: busy, action: () => runExplain(mode) }
+  })
   return [
-    {
-      label: "Explain",
-      hint: "plans only",
-      icon: EXPLAIN_MODES.plan.icon,
-      disabled: busy,
-      action: () => runExplain("plan"),
-    },
-    {
-      label: "Analyze",
-      hint: "runs, then rolls back",
-      icon: EXPLAIN_MODES.analyze.icon,
-      disabled: busy,
-      action: () => runExplain("analyze"),
-    },
+    ...modes,
     {
       label: "BUFFERS",
       hint: "with Analyze",
@@ -413,11 +424,10 @@ const explainMenuItems = computed<ContextMenuItem[]>(() => {
   ]
 })
 
-const closedMenu = ref<{ x: number; y: number } | null>(null)
+const closedMenu = ref<HTMLElement | null>(null)
 
 function openClosedMenu(e: MouseEvent) {
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  closedMenu.value = { x: rect.left, y: rect.bottom + 4 }
+  closedMenu.value = e.currentTarget as HTMLElement
 }
 
 const closedMenuItems = computed<ContextMenuItem[]>(() => [
@@ -430,7 +440,7 @@ const closedMenuItems = computed<ContextMenuItem[]>(() => [
 ])
 
 // Tabs without a live connection get a neutral dot
-const tabColor = (tab: ConsoleTab) => (tab.connection.value ? colorOf(tab.connection.value) : "rgb(var(--pf-dim))")
+const tabColor = (tab: Tab) => colorOf(tab.connection.value)
 
 // Changes made inside the open transaction, as the output logged them
 const uncommittedCount = computed(
@@ -443,27 +453,30 @@ const lastRunStatus = computed(() => {
   if (!runs.length) return null
   const has = (status: string) => runs.some((run) => run.status === status)
   if (has("running") || has("pending")) return { text: "running", class: "text-pf-muted" }
-  if (has("failed")) return { text: "✕ failed", class: "text-red-400" }
-  if (has("cancelled")) return { text: "⊘ cancelled", class: "text-amber-400" }
-  return { text: runs.length === 1 ? "✓ ran" : `✓ ran ${runs.length} statements`, class: "text-emerald-400" }
+  if (has("failed")) return { text: "✕ failed", class: "text-danger-400" }
+  if (has("cancelled")) return { text: "⊘ cancelled", class: "text-warn-400" }
+  return { text: runs.length === 1 ? "✓ ran" : `✓ ran ${runs.length} statements`, class: "text-pf-accent-bright" }
 })
 
-function connectionName(tab: ConsoleTab) {
-  const conn = tab.connection.value
-  if (conn) return `${connectionLabel(conn)} / ${tab.params.value!.database}`
-  return tab.connectionId.value ? "Connection removed" : "No connection"
+// The split button's halves: the group around them draws the border and the radius
+const SPLIT_PART =
+  "flex items-center bg-pf-raised cursor-pointer transition-colors enabled:hover:bg-pf-hover enabled:hover:text-pf-strong disabled:opacity-45 disabled:cursor-not-allowed"
+
+function connectionName(tab: Tab) {
+  return tab.target.value ?? (tab.connectionId.value ? "Connection removed" : "No connection")
 }
 </script>
 
 <template>
-  <div class="text-[12.5px]" ref="consoleRoot" w-full h-full flex flex-col bg-pf-bg font-sans text-pf-text relative>
+  <div ref="consoleRoot" w-full h-full flex flex-col bg-pf-bg font-sans text-pf-text relative>
     <div v-if="loadError" flex flex-col items-start gap-3 p-4>
-      <p text-red-400>Could not load console drafts: {{ loadError }}</p>
-      <p v-if="startOverError" text-red-400 text-sm>{{ startOverError }}</p>
-      <div flex gap-2>
-        <Button variant="secondary" @click="loadWorkspace">Retry</Button>
+      <p text-danger-400>Could not load console drafts: {{ loadError }}</p>
+      <p v-if="startOverError" text-danger-400 text-sm>{{ startOverError }}</p>
+      <div flex gap-2 text-sm font-medium>
+        <Button variant="ghost" @click="loadWorkspace">Retry</Button>
         <Button
-          variant="danger"
+          variant="solid"
+          danger
           title="Moves the unreadable file aside, next to the new one, and opens an empty console"
           @click="startOver"
           >Start Over</Button
@@ -472,7 +485,7 @@ function connectionName(tab: ConsoleTab) {
     </div>
 
     <template v-else-if="activeTab">
-      <p class="text-[11.5px]" v-if="setAsideAt" px-4 py-2 text-amber-400 border-b border-solid border-pf-line shrink-0>
+      <p class="text-compact" v-if="setAsideAt" px-4 py-2 text-warn-400 border-b border-pf-line shrink-0>
         The unreadable console drafts were kept at {{ setAsideAt }}.
       </p>
       <!-- Tabs: the bottom line runs under the tabs, the active one covers it -->
@@ -490,74 +503,61 @@ function connectionName(tab: ConsoleTab) {
             <span class="w-[7px] h-[7px]" rounded-full shrink-0 :style="{ background: tabColor(tab) }" />
             Query {{ tab.number }}
             <span
-              class="px-[5px] text-[10px] leading-[14px]"
+              class="px-[5px] text-tiny leading-[14px]"
               v-if="hasOpenTransaction(tab)"
               py-px
               rounded
               font-semibold
               :class="
-                tab.transaction.value === 'failed' ? 'bg-red-400/12 text-red-400' : 'bg-amber-400/12 text-amber-400'
+                tab.transaction.value === 'failed' ? 'bg-danger-400/12 text-danger-400' : 'bg-warn-400/12 text-warn-400'
               "
               title="Open transaction"
               >TX</span
             >
             <span
-              class="text-[13px]"
+              class="text-medium"
               v-if="tab.isExecuting.value"
               i-lucide-loader-circle
               animate-spin
-              text-emerald-400
+              text-pf-accent-bright
             />
           </template>
           <template #end>
-            <button
-              type="button"
+            <Button
+              class="mb-[3px]"
+              variant="ghost"
+              size="28"
+              icon="i-lucide-plus"
               title="New tab"
               aria-label="New tab"
-              class="icon-button icon-button--small mb-[3px]"
               ml-1
-              shrink-0
               @click="openTab()"
-            >
-              <span class="text-[15px]" i-lucide-plus />
-            </button>
+            />
           </template>
         </Tabs>
-        <button
-          class="text-[11.5px]"
+        <Button
+          class="text-compact"
           v-if="closedTabs.length"
-          type="button"
+          variant="ghost"
+          size="28"
+          icon="i-lucide-rotate-ccw"
           title="Closed tabs"
           aria-label="Closed tabs"
           aria-haspopup="menu"
           relative
-          h-7
           mb-1.5
-          px-2
-          flex
-          items-center
-          gap-1.5
-          shrink-0
-          rounded-md
-          text-pf-label
-          bg-transparent
-          hover:bg-pf-hover
-          hover:text-pf-text
-          cursor-pointer
-          transition-colors
           @click="openClosedMenu"
         >
-          <span class="text-[15px]" i-lucide-rotate-ccw />
           {{ closedTabs.length }} closed
-        </button>
+        </Button>
       </div>
 
       <!-- Toolbar -->
-      <div flex flex-wrap items-center gap-2.5 px-4 py-2.5 bg-pf-surface border-b border-solid border-pf-line shrink-0>
-        <button
+      <div flex flex-wrap items-center gap-2.5 px-4 py-2.5 bg-pf-surface border-b border-pf-line shrink-0>
+        <Button
           v-if="!activeTab.isExecuting.value"
-          type="button"
-          class="run-button"
+          variant="solid"
+          size="32"
           :disabled="activeTab.isBusy.value"
           title="Run the statement under the cursor, or the selection (Ctrl + Enter)"
           @click="requestExecute(activeTab.id, editorRef?.getQueriesToRun())"
@@ -566,52 +566,46 @@ function connectionName(tab: ConsoleTab) {
             <polygon points="6 3 20 12 6 21 6 3" />
           </svg>
           Run
-        </button>
-        <button
+        </Button>
+        <Button
           v-else
-          type="button"
-          class="run-button run-button--cancel"
+          variant="solid"
+          danger
+          size="32"
           title="Cancel the running query"
           @click="cancelQuery(activeTab)"
         >
-          <span class="text-[13px]" i-lucide-square />
+          <span class="text-medium" i-lucide-square />
           Cancel
-        </button>
+        </Button>
         <!-- Split button: the left part repeats the last mode, the arrow opens the modes and options -->
-        <div
-          class="rounded-[7px]"
-          ref="explainGroup"
-          flex
-          h-8
-          shrink-0
-          border
-          border-solid
-          border-pf-edge
-          overflow-hidden
-        >
+        <div class="rounded-[7px]" ref="explainGroup" flex h-8 shrink-0 border border-pf-edge overflow-hidden>
           <button
             type="button"
-            class="split-part px-[11px] gap-[7px]"
+            class="px-[11px] gap-[7px]"
+            :class="SPLIT_PART"
             text-pf-text
             :disabled="activeTab.isBusy.value"
             :title="`${EXPLAIN_MODES[lastExplain].title} (Ctrl + Shift + Enter)`"
             @click="runExplain(lastExplain)"
           >
-            <span class="text-[15px]" :class="EXPLAIN_MODES[lastExplain].icon" />
+            <span class="text-subtitle" :class="EXPLAIN_MODES[lastExplain].icon" />
             {{ EXPLAIN_MODES[lastExplain].label }}
           </button>
           <button
             type="button"
-            class="split-part split-part--menu"
+            :class="SPLIT_PART"
             w-7
             justify-center
+            border-l
+            border-pf-edge
             text-pf-muted
             title="Explain options"
             aria-label="Explain options"
             aria-haspopup="menu"
             @click="openExplainMenu"
           >
-            <span class="text-[13px]" i-lucide-chevron-down />
+            <span class="text-medium" i-lucide-chevron-down />
           </button>
         </div>
 
@@ -626,7 +620,6 @@ function connectionName(tab: ConsoleTab) {
           pr-0.5
           shrink-0
           border
-          border-solid
           border-pf-edge
           bg-pf-bg
           title="Connection and database for this tab"
@@ -634,8 +627,8 @@ function connectionName(tab: ConsoleTab) {
           <Select
             :key="activeTab.id"
             aria-label="Connection for this tab"
-            compact
-            ghost
+            variant="inline"
+            :offset="6"
             :no-chevron="Boolean(activeTab.params.value)"
             :model-value="activeTab.connection.value?.id ?? ''"
             :options="connectionOptions"
@@ -646,10 +639,10 @@ function connectionName(tab: ConsoleTab) {
             <span text-pf-dim>/</span>
             <Select
               :key="`${activeTab.id}-database`"
-              class="target-database"
               aria-label="Database for this tab"
-              compact
-              ghost
+              variant="inline"
+              muted
+              :offset="6"
               :model-value="activeTab.params.value.database"
               :options="databaseOptions"
               :disabled="activeTab.isBusy.value"
@@ -658,12 +651,12 @@ function connectionName(tab: ConsoleTab) {
           </template>
         </div>
         <span
-          class="text-[11.5px]"
+          class="text-compact"
           v-if="activeTab.connectionId.value && !activeTab.connection.value"
           flex
           items-center
           gap-1.5
-          text-amber-400
+          text-warn-400
           shrink-0
         >
           <span i-lucide-triangle-alert />
@@ -671,112 +664,30 @@ function connectionName(tab: ConsoleTab) {
         </span>
 
         <div flex-1 min-w-0 flex justify-end>
-          <span class="text-[11.5px]" v-if="formatError" text-red-400 truncate :title="formatError">{{
+          <span class="text-compact" v-if="formatError" text-danger-400 truncate :title="formatError">{{
             formatError
           }}</span>
         </div>
 
-        <template v-if="activeTab.connection.value">
-          <button
-            v-if="!hasOpenTransaction(activeTab)"
-            type="button"
-            class="outline-button"
-            title="Begin a transaction: statements stay uncommitted until you commit or roll back"
-            :disabled="activeTab.isBusy.value"
-            @click="beginTransaction(activeTab)"
-          >
-            <span class="text-[14px]" i-lucide-git-branch-plus />
-            Begin
-          </button>
-          <div
-            class="rounded-[7px]"
-            v-else
-            flex
-            items-center
-            gap-2
-            h-8
-            pl-2.5
-            pr-1
-            shrink-0
-            border
-            border-solid
-            :class="
-              activeTab.transaction.value === 'active'
-                ? 'border-amber-400/28 bg-amber-400/6'
-                : 'border-red-400/28 bg-red-400/6'
-            "
-            :title="
-              activeTab.transaction.value === 'active'
-                ? 'Statements run inside a transaction until you commit or roll it back'
-                : 'A statement failed inside the transaction; only a rollback is possible'
-            "
-          >
-            <span
-              w-1.5
-              h-1.5
-              rounded-full
-              shrink-0
-              :class="activeTab.transaction.value === 'active' ? 'bg-amber-400' : 'bg-red-400'"
-            />
-            <span
-              class="text-[11px] tracking-[0.04em]"
-              font-semibold
-              whitespace-nowrap
-              :class="activeTab.transaction.value === 'active' ? 'text-amber-400' : 'text-red-400'"
-              >{{ activeTab.transaction.value === "active" ? "IN TRANSACTION" : "TRANSACTION FAILED" }}</span
-            >
-            <span
-              class="text-[11px]"
-              v-if="uncommittedCount"
-              whitespace-nowrap
-              :class="activeTab.transaction.value === 'active' ? 'text-[#B4A77A]' : 'text-[#C09090]'"
-              :title="`${uncommittedCount} ${uncommittedCount === 1 ? 'statement' : 'statements'} changed data inside this transaction`"
-              >{{ uncommittedCount }}
-              {{ activeTab.transaction.value === "active" ? "uncommitted" : "lost on rollback" }}</span
-            >
-            <button
-              v-if="activeTab.transaction.value === 'active'"
-              type="button"
-              class="tx-button tx-button--commit"
-              ml-1
-              :disabled="activeTab.isBusy.value"
-              @click="endTransaction(activeTab, true)"
-            >
-              <span class="text-[12px]" i-lucide-check />
-              Commit
-            </button>
-            <button
-              type="button"
-              class="tx-button tx-button--rollback"
-              :class="activeTab.transaction.value === 'active' ? '' : 'ml-1'"
-              :disabled="activeTab.isBusy.value"
-              @click="endTransaction(activeTab, false)"
-            >
-              <span class="text-[12px]" i-lucide-undo-2 />
-              Rollback
-            </button>
-          </div>
-        </template>
+        <TransactionControls v-if="activeTab.connection.value" :tab="activeTab" :uncommitted-count="uncommittedCount" />
 
         <div flex gap-0.5 shrink-0>
-          <button
-            type="button"
-            class="icon-button"
+          <Button
+            variant="ghost"
+            size="32"
+            icon="i-lucide-align-left"
             title="Format SQL"
             aria-label="Format SQL"
             @click="onFormatQuery(activeTab.id)"
-          >
-            <span class="text-[15px]" i-lucide-align-left />
-          </button>
-          <button
-            type="button"
-            class="icon-button"
+          />
+          <Button
+            variant="ghost"
+            size="32"
+            icon="i-lucide-bookmark"
             title="Save to Collection"
             aria-label="Save to Collection"
-            @click="activeTab && openSaveModal(activeTab)"
-          >
-            <span class="text-[15px]" i-lucide-bookmark />
-          </button>
+            @click="openSaveModal(activeTab)"
+          />
         </div>
       </div>
 
@@ -796,12 +707,12 @@ function connectionName(tab: ConsoleTab) {
         @explain="(id, queries) => requestExecute(id, queries, lastExplain)"
       >
         <template #overlay>
-          <div class="text-[11px]" v-if="lastRunStatus || uncommittedCount" flex items-center gap-1.5 text-pf-label>
+          <div class="text-small" v-if="lastRunStatus || uncommittedCount" flex items-center gap-1.5 text-pf-label>
             <span v-if="lastRunStatus" :class="lastRunStatus.class">{{ lastRunStatus.text }}</span>
             <span v-if="lastRunStatus && uncommittedCount">·</span>
             <span
               v-if="uncommittedCount"
-              :class="activeTab.transaction.value === 'failed' ? 'text-red-400' : 'text-amber-400'"
+              :class="activeTab.transaction.value === 'failed' ? 'text-danger-400' : 'text-warn-400'"
               >● {{ activeTab.transaction.value === "failed" ? "aborted" : "uncommitted" }}</span
             >
           </div>
@@ -812,17 +723,17 @@ function connectionName(tab: ConsoleTab) {
             h-px
             shrink-0
             bg-pf-line
-            hover:bg-emerald-400
+            hover:bg-pf-accent-bright
             transition-colors
             cursor-row-resize
-            :class="isDragging ? '!bg-emerald-400' : ''"
+            :class="isDragging ? '!bg-pf-accent-bright' : ''"
             @mousedown.prevent="startDrag"
           >
             <div absolute inset-x-0 top--1 h-1.5 z-2 />
           </div>
         </template>
       </QueryEditor>
-      <ConsoleTabResults
+      <ResultsPanel
         :key="activeTab.id"
         :tab="activeTab"
         @append-sql="(sql) => editorRef?.appendText(sql)"
@@ -830,7 +741,7 @@ function connectionName(tab: ConsoleTab) {
         @close-result="(id) => requestCloseResult(activeTab!, id)"
       />
       <footer
-        class="text-[11px]"
+        class="text-small"
         h-7
         shrink-0
         flex
@@ -838,7 +749,6 @@ function connectionName(tab: ConsoleTab) {
         gap-4
         px-4
         border-t
-        border-solid
         border-pf-line
         bg-pf-chrome
         text-pf-label
@@ -852,54 +762,39 @@ function connectionName(tab: ConsoleTab) {
           </span>
           <span truncate>{{ activeTab.params.value.host }}:{{ activeTab.params.value.port }}</span>
           <span class="gap-[5px]" flex items-center shrink-0>
-            <span
-              class="text-[12px]"
-              :class="activeTab.connection.value.ssl ? 'i-lucide-lock' : 'i-lucide-lock-open'"
-            />
+            <span class="text-ui" :class="activeTab.connection.value.ssl ? 'i-lucide-lock' : 'i-lucide-lock-open'" />
             {{ activeTab.connection.value.ssl ? "TLS" : "No TLS" }}
           </span>
         </template>
         <span v-else>No connection for this tab</span>
         <div flex-1 />
         <span shrink-0 title="Every tab runs its statements in a session of its own">Session per tab</span>
-        <span v-if="saveError" shrink-0 text-red-400 truncate :title="saveError">Drafts not saved</span>
+        <span v-if="saveError" shrink-0 text-danger-400 truncate :title="saveError">Drafts not saved</span>
         <span v-else shrink-0 title="Tabs and their SQL are saved as you type">Drafts autosaved</span>
       </footer>
     </template>
 
-    <ContextMenu
-      v-if="explainMenu"
-      :x="explainMenu.x"
-      :y="explainMenu.y"
-      :items="explainMenuItems"
-      @close="explainMenu = null"
-    />
-    <ContextMenu
-      v-if="closedMenu"
-      :x="closedMenu.x"
-      :y="closedMenu.y"
-      :items="closedMenuItems"
-      @close="closedMenu = null"
-    />
+    <ContextMenu v-if="explainMenu" :anchor="explainMenu" :items="explainMenuItems" @close="explainMenu = null" />
+    <ContextMenu v-if="closedMenu" :anchor="closedMenu" :items="closedMenuItems" @close="closedMenu = null" />
 
     <Modal :open="Boolean(discardAction)" title="Discard changes?" @close="discardAction = null">
-      <p text-sm text-gray-400>{{ discardAction?.message }}</p>
+      <p text-sm text-pf-muted>{{ discardAction?.message }}</p>
       <template #footer>
-        <Button variant="secondary" @click="discardAction = null">Cancel</Button>
-        <Button variant="danger" @click="acceptDiscard">Discard and Continue</Button>
+        <Button variant="ghost" @click="discardAction = null">Cancel</Button>
+        <Button variant="solid" danger @click="acceptDiscard">Discard and Continue</Button>
       </template>
     </Modal>
 
     <Modal :open="Boolean(destructiveRun)" :title="destructiveRun?.title" @close="destructiveRun = null">
-      <p text-sm text-gray-400>{{ destructiveRun?.message }}</p>
+      <p text-sm text-pf-muted>{{ destructiveRun?.message }}</p>
       <template #footer>
-        <Button variant="secondary" @click="destructiveRun = null">Cancel</Button>
-        <Button variant="danger" @click="acceptDestructiveRun">Run Anyway</Button>
+        <Button variant="ghost" @click="destructiveRun = null">Cancel</Button>
+        <Button variant="solid" danger @click="acceptDestructiveRun">Run Anyway</Button>
       </template>
     </Modal>
 
     <Modal :open="Boolean(tabToSave)" title="Save to Collection" @close="tabToSave = null">
-      <div flex flex-col gap-4 text-sm text-gray-400>
+      <div flex flex-col gap-4 text-sm text-pf-muted>
         <div flex flex-col gap-2>
           Save As
           <Select
@@ -909,210 +804,34 @@ function connectionName(tab: ConsoleTab) {
             @update:model-value="selectSaveTarget"
           />
         </div>
-        <label flex flex-col gap-2>
-          Query Name
-          <input
-            v-model="saveName"
-            type="text"
-            placeholder="e.g. All users"
-            bg-transparent
-            border
-            border-gray-800
-            rounded
-            px-3
-            py-2
-            text-gray-200
-            @keyup.enter="saveToCollection()"
-          />
-        </label>
-        <p v-if="overwritten && !savesAsNew" text-xs text-gray-500>
+        <FormInput
+          v-model="saveName"
+          label="Query Name"
+          placeholder="e.g. All users"
+          @keyup.enter="saveToCollection()"
+        />
+        <p v-if="overwritten && !savesAsNew" text-xs text-pf-faint>
           Replaces the saved SQL, connection and database of
-          <span font-semibold text-gray-300>{{ overwritten.name }}</span
+          <span font-semibold text-pf-text>{{ overwritten.name }}</span
           >.
         </p>
-        <p v-else-if="overwritten" text-xs text-gray-500>
+        <p v-else-if="overwritten" text-xs text-pf-faint>
           The name changed, so Save adds a new query. Overwrite renames
-          <span font-semibold text-gray-300>{{ overwritten.name }}</span> and replaces its SQL, connection and database.
+          <span font-semibold text-pf-text>{{ overwritten.name }}</span> and replaces its SQL, connection and database.
         </p>
       </div>
-      <p v-if="collectionError" text-red-400 text-sm mt-2>{{ collectionError }}</p>
+      <p v-if="collectionError" text-danger-400 text-sm mt-2>{{ collectionError }}</p>
       <template #footer>
-        <Button variant="secondary" @click="tabToSave = null">Cancel</Button>
+        <Button variant="ghost" @click="tabToSave = null">Cancel</Button>
         <template v-if="overwritten && !savesAsNew">
-          <Button variant="secondary" @click="saveToCollection(true)">Save as New</Button>
-          <Button variant="primary" @click="saveToCollection(false)">Overwrite</Button>
+          <Button variant="ghost" @click="saveToCollection(true)">Save as New</Button>
+          <Button variant="solid" @click="saveToCollection(false)">Overwrite</Button>
         </template>
         <template v-else>
-          <Button v-if="overwritten" variant="danger" @click="saveToCollection(false)">Overwrite</Button>
-          <Button variant="primary" @click="saveToCollection(true)">Save</Button>
+          <Button v-if="overwritten" variant="solid" danger @click="saveToCollection(false)">Overwrite</Button>
+          <Button variant="solid" @click="saveToCollection(true)">Save</Button>
         </template>
       </template>
     </Modal>
   </div>
 </template>
-
-<style scoped>
-.run-button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 12px 0 10px;
-  border: none;
-  border-radius: 7px;
-  background: rgb(var(--pf-accent) / 0.1);
-  color: rgb(var(--pf-accent-bright));
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.15s ease;
-}
-
-.run-button:hover:not(:disabled) {
-  background: rgb(var(--pf-accent) / 0.2);
-}
-
-.run-button--cancel {
-  background: rgba(248, 113, 113, 0.1);
-  color: #f87171;
-}
-
-.run-button--cancel:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.2);
-}
-
-.split-part {
-  display: flex;
-  align-items: center;
-  border: none;
-  background: rgb(var(--pf-raised));
-  font: inherit;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.split-part--menu {
-  border-left: 1px solid rgb(var(--pf-edge));
-}
-
-.split-part:hover:not(:disabled) {
-  background: rgb(var(--pf-hover));
-  color: rgb(var(--pf-strong));
-}
-
-.outline-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid rgb(var(--pf-edge));
-  border-radius: 7px;
-  background: transparent;
-  color: rgb(var(--pf-text));
-  font: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.outline-button:hover:not(:disabled) {
-  background: rgb(var(--pf-hover));
-  border-color: rgb(var(--pf-edge-strong));
-}
-
-.tx-button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border-width: 1px;
-  border-style: solid;
-  border-radius: 5px;
-  background: transparent;
-  color: rgb(var(--pf-strong));
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.15s ease;
-}
-
-.tx-button:hover:not(:disabled) {
-  background: rgb(var(--pf-overlay) / 0.05);
-}
-
-.tx-button--commit {
-  border-color: transparent;
-  background: rgb(var(--pf-accent) / 0.1);
-  color: rgb(var(--pf-accent-bright));
-}
-
-.tx-button--commit:hover:not(:disabled) {
-  background: rgb(var(--pf-accent) / 0.2);
-}
-
-.tx-button--rollback {
-  border-color: transparent;
-  background: rgba(248, 113, 113, 0.1);
-  color: #f87171;
-}
-
-.tx-button--rollback:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.2);
-}
-
-.icon-button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: rgb(var(--pf-muted));
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.icon-button--small {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-}
-
-.icon-button:hover {
-  background: rgb(var(--pf-hover));
-  color: rgb(var(--pf-strong));
-}
-
-.run-button:disabled,
-.split-part:disabled,
-.outline-button:disabled,
-.tx-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.target-pill :deep(.select-trigger) {
-  padding: 0 6px;
-  height: 28px;
-  color: rgb(var(--pf-strong));
-}
-
-.target-pill :deep(.target-database .select-trigger) {
-  color: rgb(var(--pf-soft));
-}
-
-.target-pill :deep(.select-dropdown) {
-  top: calc(100% + 6px);
-}
-</style>

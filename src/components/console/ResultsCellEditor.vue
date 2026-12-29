@@ -45,7 +45,7 @@ onMounted(() => {
     text-pf-strong
     border-none
     outline-none
-    class="cell-editor text-[12px]"
+    class="cell-editor text-ui"
     :class="{ invalid: error }"
     :title="error ?? undefined"
     @keydown.enter.prevent="onEnter"
@@ -61,6 +61,6 @@ onMounted(() => {
 }
 
 .cell-editor.invalid {
-  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.7);
+  box-shadow: inset 0 0 0 1px rgb(var(--pf-danger-400) / 0.7);
 }
 </style>

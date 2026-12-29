@@ -178,8 +178,8 @@ describe("console tabs", () => {
     const tab = store.activeTab.value!
     const fallback = invoke.getMockImplementation()!
     invoke.mockImplementation(async (command, params) => {
-      if (command === "list_databases") return ["app", "analytics"]
-      if (command === "fetch_schema") return { tables: [], search_path: [] }
+      if (command === "fetch_catalog")
+        return { schema: { tables: [], search_path: [] }, databases: ["app", "analytics"] }
       return fallback(command, params)
     })
     store.loadCatalog(tab)
@@ -198,6 +198,44 @@ describe("console tabs", () => {
     expect(resolve("pro")).toEqual({ error: '"pro" matches 2 connections: Prod, Prod Replica' })
     expect(resolve("nothing")).toEqual({ error: 'No connection or database matches "nothing"' })
     expect(resolve(" ")).toEqual({ error: expect.stringContaining("Usage") })
+  })
+
+  it("reads the schema and the database list over one connection, then only what is missing", async () => {
+    const store = await importStore()
+    await store.loadWorkspace()
+    const tab = store.activeTab.value!
+    const fallback = invoke.getMockImplementation()!
+    const schema = (name: string) => ({
+      tables: [{ schema: "public", name, kind: "table", columns: [] }],
+      search_path: [],
+    })
+    invoke.mockImplementation(async (command, params) => {
+      if (command === "fetch_catalog") return { schema: schema("first"), databases: ["app", "analytics"] }
+      if (command === "fetch_schema") return schema(params.connection.database)
+      if (command === "list_databases") return ["app", "analytics", "reports"]
+      return fallback(command, params)
+    })
+    const catalogCalls = () =>
+      invoke.mock.calls.map(([command]) => command).filter((command) => command !== "close_session")
+
+    store.loadCatalog(tab)
+    store.loadCatalog(tab)
+    await vi.runAllTimersAsync()
+    expect(catalogCalls()).toEqual(["load_console_workspace", "save_console_workspace", "fetch_catalog"])
+    expect(tab.schema.value?.tables[0].name).toBe("first")
+    expect(tab.databases.value).toEqual(["app", "analytics"])
+
+    // A refresh, or another database on the same server, only needs its schema
+    store.loadCatalog(tab, true)
+    store.setTabDatabase(tab, "analytics")
+    store.loadCatalog(tab)
+    await vi.runAllTimersAsync()
+    expect(
+      catalogCalls()
+        .slice(3)
+        .filter((command) => command !== "save_console_workspace"),
+    ).toEqual(["fetch_schema", "fetch_schema"])
+    expect(tab.schema.value?.tables[0].name).toBe("analytics")
   })
 
   it("tracks the session's transaction and only drops it once confirmed", async () => {

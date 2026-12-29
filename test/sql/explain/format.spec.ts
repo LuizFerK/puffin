@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 import {
-  formatBlocks,
   formatBuffers,
-  formatMisestimate,
+  formatDuration,
+  formatFactor,
   formatMs,
   formatPercent,
   formatRows,
-  misestimateSeverity,
+  formatShare,
   timeSeverity,
 } from "../../../src/sql/explain/format"
 import type { Buffers } from "../../../src/sql/explain/plan"
@@ -46,20 +46,34 @@ describe("formatPercent", () => {
   })
 })
 
-describe("formatMisestimate", () => {
-  it("points up when more rows came than planned, down when fewer", () => {
-    expect(formatMisestimate({ factor: 20, direction: "under" })).toBe("↑ 20")
-    expect(formatMisestimate({ factor: 1333.4, direction: "over" })).toBe("↓ 1,333.4")
-    expect(formatMisestimate({ factor: 1.0053, direction: "over" })).toBe("↓ 1.01")
-    expect(formatMisestimate({ factor: 1, direction: null })).toBe("1")
+describe("formatDuration", () => {
+  it("keeps fewer decimals as durations grow", () => {
+    expect(formatDuration(0)).toBe("0.00 ms")
+    expect(formatDuration(0.004)).toBe("<0.01 ms")
+    expect(formatDuration(0.421)).toBe("0.42 ms")
+    expect(formatDuration(27.104)).toBe("27.1 ms")
+    expect(formatDuration(1204.6)).toBe("1,205 ms")
   })
 })
 
-describe("formatBlocks", () => {
-  it("shortens large counts", () => {
-    expect(formatBlocks(950)).toBe("950")
-    expect(formatBlocks(2817)).toBe("2.8k")
-    expect(formatBlocks(1_250_000)).toBe("1.3M")
+describe("formatShare", () => {
+  it("drops the decimal from 10% up", () => {
+    expect(formatShare(0.003)).toBe("0.3%")
+    expect(formatShare(0.711)).toBe("71%")
+  })
+})
+
+describe("formatFactor", () => {
+  it("keeps two decimals below 10 and one above", () => {
+    expect(formatFactor(6.4567)).toBe("6.46")
+    expect(formatFactor(12.34)).toBe("12.3")
+    expect(formatFactor(1234.56)).toBe("1,234.6")
+  })
+
+  it("keeps one decimal below 100 and none above when short", () => {
+    expect(formatFactor(6.4567, "short")).toBe("6.5")
+    expect(formatFactor(99.94, "short")).toBe("99.9")
+    expect(formatFactor(1234.56, "short")).toBe("1,235")
   })
 })
 
@@ -79,13 +93,5 @@ describe("severity", () => {
     expect(timeSeverity(0.2)).toBe("low")
     expect(timeSeverity(0.6)).toBe("medium")
     expect(timeSeverity(0.95)).toBe("high")
-  })
-
-  it("grades a misestimate at 10, 100 and 1000 times", () => {
-    expect(misestimateSeverity(null)).toBe("none")
-    expect(misestimateSeverity({ factor: 5, direction: "over" })).toBe("none")
-    expect(misestimateSeverity({ factor: 20, direction: "under" })).toBe("low")
-    expect(misestimateSeverity({ factor: 500, direction: "over" })).toBe("medium")
-    expect(misestimateSeverity({ factor: 1333.4, direction: "over" })).toBe("high")
   })
 })

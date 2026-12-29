@@ -1,4 +1,4 @@
-import type { Buffers, Misestimate } from "./plan"
+import type { Buffers } from "./plan"
 
 /** Milliseconds as EXPLAIN prints them, to the microsecond, with thousands grouped. */
 export function formatMs(ms: number): string {
@@ -14,24 +14,27 @@ export function formatPercent(fraction: number): string {
   return `${(fraction * 100).toFixed(1)}%`
 }
 
-/** How many times off an estimate was: two decimals below 10, one above. */
-export function formatFactor(factor: number): string {
-  return factor.toLocaleString("en-US", { maximumFractionDigits: factor < 10 ? 2 : 1 })
+/** A share of the run with a decimal only where it matters: `71%`, `0.3%`. */
+export function formatShare(fraction: number): string {
+  const percent = fraction * 100
+  if (percent >= 10) return `${Math.round(percent)}%`
+  return formatPercent(fraction)
 }
 
-/** `↓ 1,333.4`: an arrow for which way the estimate was off, and how many times. */
-export function formatMisestimate({ factor, direction }: Misestimate): string {
-  const times = formatFactor(factor)
-  if (direction === "under") return `↑ ${times}`
-  if (direction === "over") return `↓ ${times}`
-  return times
+/** Short durations for tight cells: `27.1 ms`, `0.42 ms`, `1,204 ms`; formatMs keeps the full precision. */
+export function formatDuration(ms: number): string {
+  if (ms > 0 && ms < 0.01) return "<0.01 ms"
+  const digits = ms >= 100 ? 0 : ms >= 1 ? 1 : 2
+  return `${ms.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ms`
 }
 
-/** Compact block counts for a narrow column: 950, 2.8k, 1.2M. */
-export function formatBlocks(blocks: number): string {
-  if (blocks < 1000) return String(blocks)
-  if (blocks < 1_000_000) return `${(blocks / 1000).toFixed(1)}k`
-  return `${(blocks / 1_000_000).toFixed(1)}M`
+/**
+ * How many times off an estimate was. `full`: two decimals below 10, one above; `short`, for flags: one decimal
+ * below 100, none above.
+ */
+export function formatFactor(factor: number, precision: "full" | "short" = "full"): string {
+  const [limit, below, above] = precision === "full" ? [10, 2, 1] : [100, 1, 0]
+  return factor.toLocaleString("en-US", { maximumFractionDigits: factor < limit ? below : above })
 }
 
 /** Buffers the way the text format prints them: `shared hit=2817 read=7, temp written=12`. */
@@ -68,13 +71,5 @@ export function timeSeverity(share: number | null): Severity {
   if (share === null || share <= 0.1) return "none"
   if (share <= 0.5) return "low"
   if (share <= 0.9) return "medium"
-  return "high"
-}
-
-/** How bad a row misestimate is: off by over 10, 100 and 1000 times. */
-export function misestimateSeverity(misestimate: Misestimate | null): Severity {
-  if (!misestimate || misestimate.factor <= 10) return "none"
-  if (misestimate.factor <= 100) return "low"
-  if (misestimate.factor <= 1000) return "medium"
   return "high"
 }

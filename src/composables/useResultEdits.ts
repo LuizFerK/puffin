@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core"
 import type { CellValue, Notice, PgError, QueryResult, Settled, TxStatus } from "../types"
 import type { ConnectionParams } from "../helpers/connectionHelpers"
 import { buildRowUpdates, cellKey, editorText, type PendingEdits } from "../helpers/cellHelpers"
+import { toAppError } from "../helpers/errorHelpers"
+import { readOnlyMessage } from "../helpers/readOnlyHelpers"
 
 // Copies only the touched rows; untouched rows keep their identity
 function patchRows(rows: CellValue[][], targets: [number, number][][], updated: CellValue[][]): CellValue[][] {
@@ -49,7 +51,10 @@ export function useResultEdits(
   )
 
   const readOnlyReasons = computed(
-    () => results.value?.column_meta.map((c) => session.readOnly?.value ?? c.read_only_reason) ?? [],
+    () =>
+      results.value?.column_meta.map(
+        (c) => session.readOnly?.value ?? (c.read_only_reason && readOnlyMessage(c.read_only_reason)),
+      ) ?? [],
   )
 
   watch(results, () => {
@@ -130,8 +135,8 @@ export function useResultEdits(
         results.value = { ...result, rows: patchRows(result.rows, targets, updated) }
       }
     } catch (e) {
-      const error = e as PgError & Partial<Settled>
-      applyError.value = { detail: error.detail, hint: error.hint, ...(error.code ? { code: error.code } : {}) }
+      const error = (e ?? {}) as Partial<Settled>
+      applyError.value = toAppError(e)
       if (connection.value === conn) {
         session.onApplied({
           rowCount: updates.length,
